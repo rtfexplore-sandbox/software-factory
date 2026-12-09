@@ -1,10 +1,9 @@
-import json
-
 import pytest
 from run_agent import (
     build_command,
     extract_result,
     github_token_names,
+    run_meta,
     unattended_prompt,
 )
 
@@ -41,29 +40,26 @@ def test_command_runs_the_skill_without_push_or_web():
     assert "WebFetch" in denied
 
 
-def test_extracts_a_valid_result():
-    output = {"num_turns": 9, "structured_output": {"outcome": "ready_for_pr"}}
-    assert extract_result(output) == {"outcome": "ready_for_pr"}
+def test_extracts_the_result_unchecked():
+    # finish_build.py judges it, so even an unknown outcome is passed on.
+    output = {"num_turns": 9, "structured_output": {"outcome": "done"}}
+    assert extract_result(output) == {"outcome": "done"}
 
 
 @pytest.mark.parametrize(
     "output",
     [
         {"num_turns": 3, "result": "Authentication error"},
-        {"structured_output": {"outcome": "done"}},
         {"structured_output": "ready_for_pr"},
     ],
 )
-def test_no_valid_result(output):
+def test_no_result(output):
     assert extract_result(output) is None
 
 
-def test_the_schema_file_is_valid_json():
-    from pathlib import Path
-
-    schema = json.loads(Path("agent/result-schema.json").read_text())
-    assert schema["properties"]["outcome"]["enum"] == [
-        "ready_for_pr",
-        "blocked",
-        "failed",
-    ]
+def test_meta_records_the_limits_hit():
+    output = {"subtype": "error_max_turns", "is_error": True, "num_turns": 150}
+    meta = run_meta(output, 1, False)
+    assert meta["subtype"] == "error_max_turns"
+    assert (meta["exit_code"], meta["timed_out"], meta["num_turns"]) == (1, False, 150)
+    assert run_meta({}, None, True)["timed_out"] is True

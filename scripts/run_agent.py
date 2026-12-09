@@ -2,8 +2,10 @@
 
 Refuses to start if a GitHub token is in its environment. Runs Claude Code
 with the unattended rules (agent/unattended.md) and the result schema
-(agent/result-schema.json), and writes the structured result to
-sf-result.json in the work folder. Exits 1 if there is no valid result.
+(agent/result-schema.json). Writes the structured result to sf-result.json
+and the facts of the run (exit code, turns, minutes, limits hit) to
+agent-meta.json, in the work folder. finish_build.py judges both. Exits 1 if
+there is no structured result.
 
 Usage: python3 run_agent.py ISSUE_NUMBER WORK_DIR AGENT_DIR
   WORK_DIR   holds pr-order.json; the agent's output is written here
@@ -18,7 +20,6 @@ import sys
 from pathlib import Path
 
 GITHUB_TOKEN_NAMES = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN")
-OUTCOMES = ("ready_for_pr", "blocked", "failed")
 
 # dontAsk mode refuses anything not on this list instead of asking.
 ALLOWED_TOOLS = [
@@ -58,6 +59,8 @@ DISALLOWED_TOOLS = [
     "WebSearch",
 ]
 MAX_TURNS = 150
+# Below the job's 45-minute cap, so a slow run ends with a clear limit_reached.
+TIME_LIMIT_MINUTES = 40
 
 
 def github_token_names(env: dict) -> list[str]:
@@ -95,10 +98,22 @@ def build_command(
 
 
 def extract_result(output: dict) -> dict | None:
+    """The agent's structured result, unchecked: finish_build.py checks it."""
     result = output.get("structured_output")
-    if not isinstance(result, dict) or result.get("outcome") not in OUTCOMES:
-        return None
-    return result
+    return result if isinstance(result, dict) else None
+
+
+def run_meta(output: dict, exit_code: int | None, timed_out: bool) -> dict:
+    return {
+        "exit_code": exit_code,
+        "timed_out": timed_out,
+        "time_limit_minutes": TIME_LIMIT_MINUTES,
+        "max_turns": MAX_TURNS,
+        "subtype": output.get("subtype"),
+        "is_error": output.get("is_error"),
+        "num_turns": output.get("num_turns"),
+        "duration_ms": output.get("duration_ms"),
+    }
 
 
 def summarize(lines: list[str]) -> None:
@@ -126,25 +141,39 @@ def main() -> int:
         str(work),
         (agent / "result-schema.json").read_text(),
     )
-    completed = subprocess.run(command, capture_output=True, text=True)
-    # The full output stays on the runner; the log shows only a summary.
-    (work / "agent-output.json").write_text(completed.stdout)
+    timed_out = False
     try:
-        output = json.loads(completed.stdout)
+        completed = subprocess.run(
+            command, capture_output=True, text=True, timeout=TIME_LIMIT_MINUTES * 60
+        )
+        stdout, exit_code = completed.stdout, completed.returncode
+    except subprocess.TimeoutExpired as expired:
+        stdout, exit_code, timed_out = expired.stdout or "", None, True
+        if isinstance(stdout, bytes):
+            stdout = stdout.decode(errors="replace")
+    # The full output stays on the runner; the log shows only a summary.
+    (work / "agent-output.json").write_text(stdout)
+    try:
+        output = json.loads(stdout)
     except ValueError:
         output = {}
+    if not isinstance(output, dict):
+        output = {}
 
+    meta = run_meta(output, exit_code, timed_out)
+    (work / "agent-meta.json").write_text(json.dumps(meta, indent=2) + "\n")
     result = extract_result(output)
     summarize(
         [
-            f"Claude Code exit code: {completed.returncode}",
+            f"Claude Code exit code: {exit_code}"
+            + (f" (stopped after {TIME_LIMIT_MINUTES} minutes)" if timed_out else ""),
             f"Turns: {output.get('num_turns', 'unknown')}",
-            f"Minutes: {output.get('duration_ms', 0) // 60000}",
-            f"Outcome: {result['outcome'] if result else 'none'}",
+            f"Minutes: {(output.get('duration_ms') or 0) // 60000}",
+            f"Outcome: {result.get('outcome') if result else 'none'}",
         ]
     )
     if result is None:
-        print("The agent ended without a valid structured result.")
+        print("The agent ended without a structured result.")
         return 1
     (work / "sf-result.json").write_text(json.dumps(result, indent=2) + "\n")
     return 0

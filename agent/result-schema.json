@@ -1,11 +1,24 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["outcome", "message", "findings"],
+  "required": ["outcome"],
   "properties": {
-    "outcome": {"type": "string", "enum": ["ready_for_pr", "blocked", "failed"]},
-    "message": {"type": "string"},
-    "branch": {"type": "string"},
+    "outcome": {
+      "type": "string",
+      "enum": ["ready_for_pr", "nothing_to_do", "blocked", "failed"]
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "documents_conflict",
+        "requirement_missing",
+        "pr_order_unclear",
+        "package_not_approved",
+        "checks_not_passing",
+        "other"
+      ]
+    },
+    "detail": {"type": "string"},
     "pr_title": {"type": "string"},
     "pr_body": {"type": "string"},
     "findings": {
@@ -13,10 +26,11 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["document", "scenario", "choice"],
+        "required": ["document", "scenario", "gap", "choice"],
         "properties": {
           "document": {"type": "string"},
           "scenario": {"type": "string"},
+          "gap": {"type": "string"},
           "choice": {"type": "string"}
         }
       }
