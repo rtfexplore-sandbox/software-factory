@@ -24,7 +24,7 @@ on:
         required: true
         type: number
     secrets:
-      SF_APP_ID:
+      SF_APP_CLIENT_ID:
         required: true
       SF_APP_PRIVATE_KEY:
         required: true
@@ -61,7 +61,7 @@ jobs:
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          app-id: ${{ secrets.SF_APP_ID }}
+          client-id: ${{ secrets.SF_APP_CLIENT_ID }}
           private-key: ${{ secrets.SF_APP_PRIVATE_KEY }}
           permission-issues: write
       - name: Comment on the PR Order as the App (replaced in step C6)
