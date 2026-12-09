@@ -1,0 +1,305 @@
+"""The Build PR Agent's result: its shape, the reason codes, and what it means.
+
+Everything here is plain logic with no GitHub or git calls, so it is tested
+directly. finish_build.py gathers the facts, calls decide(), and acts on the
+Decision it returns.
+
+Outcomes, and the fields the agent returns with each:
+  ready_for_pr   pr_title, pr_body, findings
+  nothing_to_do  detail, findings   (the code already does what is asked)
+  blocked        reason, detail, findings   (the inputs must change)
+  failed         reason, detail     (the run went wrong)
+
+A finding: document, scenario, gap (what the document leaves unsaid),
+choice (what the builder did).
+"""
+
+from dataclasses import dataclass, field
+
+OUTCOMES = ("ready_for_pr", "nothing_to_do", "blocked", "failed")
+
+# Reason codes the agent may pick, with a one-sentence detail.
+AGENT_BLOCKED_REASONS = (
+    "documents_conflict",
+    "requirement_missing",
+    "pr_order_unclear",
+    "package_not_approved",
+    "other",
+)
+AGENT_FAILED_REASONS = ("checks_not_passing", "other")
+
+# Reason codes only the scripts assign, from facts they check themselves.
+SCRIPT_REASONS = (
+    "no_result",
+    "invalid_result",
+    "no_commits",
+    "input_docs_changed",
+    "agent_crashed",
+    "limit_reached",
+    "push_failed",
+    "branch_exists",
+)
+
+FINDING_FIELDS = ("document", "scenario", "gap", "choice")
+REQUIRED_FIELDS = {
+    "ready_for_pr": ("pr_title", "pr_body"),
+    "nothing_to_do": ("detail",),
+    "blocked": ("reason", "detail"),
+    "failed": ("reason", "detail"),
+}
+
+INPUT_DOCS = "input-docs/"
+
+STATUS_PREFIX = "sf:pr-order:status:"
+STATUS_LABELS = {
+    "ready_for_pr": STATUS_PREFIX + "pr-open",
+    # No status label of its own yet: it waits for a person, like blocked.
+    "nothing_to_do": STATUS_PREFIX + "blocked",
+    "blocked": STATUS_PREFIX + "blocked",
+    "failed": STATUS_PREFIX + "failed",
+}
+
+
+def factory_branch(issue_number: int) -> str:
+    """The branch the script pushes to. The agent's own branch name is not used."""
+    return f"cc/pr-order-{issue_number}"
+
+
+@dataclass
+class Decision:
+    outcome: str
+    reason: str = ""
+    detail: str = ""
+    push: bool = False
+    findings: list = field(default_factory=list)
+
+    @property
+    def label(self) -> str:
+        return STATUS_LABELS[self.outcome]
+
+
+def failed(reason: str, detail: str, findings: list | None = None) -> Decision:
+    return Decision("failed", reason, detail, findings=findings or [])
+
+
+def validate(result) -> str:
+    """Return what is wrong with the agent's result, or "" if it is valid."""
+    if not isinstance(result, dict):
+        return "the result is not a JSON object"
+    outcome = result.get("outcome")
+    if outcome not in OUTCOMES:
+        return f"unknown outcome {outcome!r}"
+    for name in REQUIRED_FIELDS[outcome]:
+        if not isinstance(result.get(name), str) or not result[name].strip():
+            return f"{outcome} needs a non-empty {name}"
+    if outcome == "blocked" and result["reason"] not in AGENT_BLOCKED_REASONS:
+        return f"{result['reason']!r} is not a reason code for blocked"
+    if outcome == "failed" and result["reason"] not in AGENT_FAILED_REASONS:
+        return f"{result['reason']!r} is not a reason code for failed"
+    findings = result.get("findings", [])
+    if outcome != "failed" and "findings" not in result:
+        return f"{outcome} needs a findings list (empty if none)"
+    if not isinstance(findings, list):
+        return "findings is not a list"
+    for number, finding in enumerate(findings, start=1):
+        if not isinstance(finding, dict) or not all(
+            isinstance(finding.get(name), str) and finding[name].strip()
+            for name in FINDING_FIELDS
+        ):
+            return f"finding {number} needs {', '.join(FINDING_FIELDS)}"
+    return ""
+
+
+def touched_input_docs(changed_files: list[str]) -> list[str]:
+    return [path for path in changed_files if path.startswith(INPUT_DOCS)]
+
+
+def decide(
+    *,
+    refused: dict | None,
+    meta: dict | None,
+    result,
+    agent_job: str,
+    commit_count: int,
+    changed_files: list[str],
+    branch_exists: bool,
+    branch: str,
+) -> Decision:
+    """Turn the facts of a run into one outcome. The scripts' own checks come
+    first and override what the agent says."""
+    if refused:
+        # The prepare job stopped the build before the agent started.
+        return failed(refused.get("reason", "other"), refused.get("detail", ""))
+
+    if meta is None:
+        return failed(
+            "agent_crashed",
+            f"The agent job ended ({agent_job}) before the agent ran to the end.",
+        )
+    if meta.get("timed_out"):
+        return failed(
+            "limit_reached",
+            f"The agent ran out of time ({meta.get('time_limit_minutes')} minutes).",
+        )
+    if meta.get("subtype") == "error_max_turns":
+        return failed(
+            "limit_reached",
+            f"The agent ran out of turns ({meta.get('num_turns')} used).",
+        )
+    if result is None:
+        if meta.get("exit_code") != 0 or meta.get("is_error"):
+            return failed(
+                "agent_crashed",
+                f"Claude Code stopped with an error (exit code {meta.get('exit_code')}"
+                f", {meta.get('subtype') or 'no subtype'}).",
+            )
+        return failed("no_result", "The agent ended without returning a result.")
+
+    problem = validate(result)
+    if problem:
+        return failed("invalid_result", f"The agent's result is not valid: {problem}.")
+
+    outcome = result["outcome"]
+    findings = result.get("findings", [])
+
+    if outcome == "ready_for_pr":
+        if commit_count == 0:
+            return failed(
+                "no_commits",
+                "The agent said ready_for_pr but made no commits.",
+                findings,
+            )
+        docs = touched_input_docs(changed_files)
+        if docs:
+            return failed(
+                "input_docs_changed",
+                "A build may not change the Input Documents, and this one changed "
+                + ", ".join(docs)
+                + ". Change them first through an Input Document change issue.",
+                findings,
+            )
+        if branch_exists:
+            return failed("branch_exists", branch_exists_detail(branch), findings)
+        return Decision("ready_for_pr", push=True, findings=findings)
+
+    if outcome == "nothing_to_do" and commit_count > 0:
+        return failed(
+            "invalid_result",
+            f"The agent said nothing_to_do but made {commit_count} commit(s).",
+            findings,
+        )
+    return Decision(
+        outcome, result.get("reason", ""), result["detail"], findings=findings
+    )
+
+
+def branch_exists_detail(branch: str) -> str:
+    return (
+        f"The branch {branch} appeared on GitHub while the agent was building."
+        " One PR Order makes one PR: check its PR, then set the PR Order ready again."
+    )
+
+
+# ---- What the script writes ---------------------------------------------------
+
+
+def build_record(facts: dict) -> str:
+    lines = ["**Build record**", ""]
+    for label, key in (
+        ("Run", "run_url"),
+        ("Finished", "finished_at"),
+        ("Agent minutes", "minutes"),
+        ("Agent turns", "turns"),
+        ("Factory commit", "factory_sha"),
+        ("Claude Code", "claude_code_version"),
+        ("Commits", "commits"),
+    ):
+        value = facts.get(key)
+        if value not in (None, "", []):
+            if isinstance(value, list):
+                value = ", ".join(value)
+            lines.append(f"- {label}: {value}")
+    return "\n".join(lines)
+
+
+def pr_body(agent_body: str, issue_number: int, facts: dict, findings_issue) -> str:
+    body = agent_body.rstrip()
+    if f"Closes #{issue_number}" not in body:
+        body = f"Closes #{issue_number}\n\n{body}"
+    parts = [body, "---", "Opened by the Software Factory's build run."]
+    if findings_issue:
+        parts.append(f"Findings about the Input Documents: #{findings_issue}")
+    parts.append(build_record(facts))
+    return "\n\n".join(parts) + "\n"
+
+
+def findings_table(findings: list) -> str:
+    rows = ["| Document | Scenario | Gap | Choice made |", "| --- | --- | --- | --- |"]
+    for f in findings:
+        cells = [
+            f[name].replace("|", "\\|").replace("\n", " ") for name in FINDING_FIELDS
+        ]
+        rows.append("| " + " | ".join(cells) + " |")
+    return "\n".join(rows)
+
+
+def findings_issue(issue_number: int, findings: list, run_url: str) -> tuple[str, str]:
+    title = f"Input Document findings from the build of #{issue_number}"
+    body = "\n\n".join(
+        [
+            f"While building PR Order #{issue_number}, the Build PR Agent found"
+            f" {len(findings)} place(s) where the Input Documents left something"
+            " unsaid, and made a choice for each. Decide each one: write it into"
+            " the Input Documents, or leave it.",
+            findings_table(findings),
+            f"[Run log]({run_url})",
+        ]
+    )
+    return title, body + "\n"
+
+
+def comment(
+    decision: Decision,
+    issue_number: int,
+    facts: dict,
+    pr: dict | None,
+    findings_issue_number,
+    commits_discarded: bool,
+) -> str:
+    if decision.outcome == "ready_for_pr":
+        head = f"Built #{issue_number}: opened PR #{pr['number']} for review."
+    elif decision.outcome == "nothing_to_do":
+        head = f"Nothing to build for #{issue_number}: {decision.detail}"
+    else:
+        head = (
+            f"The build of #{issue_number} is **{decision.outcome}**"
+            f" (`{decision.reason}`): {decision.detail}"
+        )
+    parts = [head]
+    if commits_discarded:
+        parts.append("The agent's commits were not pushed.")
+    if findings_issue_number:
+        parts.append(f"Findings about the Input Documents: #{findings_issue_number}")
+    elif decision.findings:
+        parts.append(
+            "The agent's findings (no issue opened, because the run failed):\n\n"
+            + findings_table(decision.findings)
+        )
+    if decision.outcome in ("blocked", "failed", "nothing_to_do"):
+        parts.append(
+            "Next: " + NEXT_STEP.get(decision.reason, NEXT_STEP[decision.outcome])
+        )
+    parts.append(build_record(facts))
+    return "\n\n".join(parts) + "\n"
+
+
+NEXT_STEP = {
+    "nothing_to_do": "if you agree, close this PR Order as completed.",
+    "blocked": "change what is missing (the PR Order or an Input Document), "
+    "then set the PR Order ready again.",
+    "failed": "look at the run log, then set the PR Order ready again.",
+    "branch_exists": "review the earlier PR. If you don't want it, close it "
+    "(no need to delete its branch) and set the PR Order ready again.",
+    "input_docs_changed": "make the document change first through an Input "
+    "Document change issue, then set the PR Order ready again.",
+}

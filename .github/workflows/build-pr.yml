@@ -4,19 +4,26 @@
 # check job has confirmed the PR Order is ready to build. It runs in the
 # project repo's context and gets only the secrets the caller names.
 #
-#   agent   the Build PR Agent. Set-up steps use a read-only App token to
-#           check out the project and save the PR Order to a file. Then
-#           Claude Code runs the project's /build-pr skill headless (no
-#           person to answer), with NO GitHub token, and returns a
-#           structured result. The result and the agent's commits are
-#           saved as the run's "build-pr-result" artifact.
+#   prepare  as the App, checks the build's branch cc/pr-order-N before any
+#            Claude use. An open or merged PR on it stops the build
+#            (branch_exists); a leftover branch with a closed or no PR is
+#            deleted (scripts/prepare_build.py says why).
+#   agent    the Build PR Agent. Set-up steps use a read-only App token to
+#            check out the project and save the PR Order to a file. Then
+#            Claude Code runs the project's /build-pr skill headless (no
+#            person to answer), with NO GitHub token, and returns a
+#            structured result (agent/result-schema.json). The result, the
+#            run's facts and the agent's commits are saved as the run's
+#            "build-pr-result" artifact.
+#   finish   as the App, the post-agent script (scripts/finish_build.py)
+#            judges the result, pushes the commits to cc/pr-order-N, opens
+#            the PR, opens one Input Document change issue for any findings,
+#            sets the PR Order's status label and comments on it.
 #
 # Each job first checks out this factory repo, at the exact commit of this
-# workflow, into the side folder factory/ (the project goes in project/). The run: blocks only call its scripts
-# (scripts/, tested in tests/); the agent's rules are in agent/.
-#   report  as the App, comments the agent's result on the PR Order.
-#           Step C6 replaces this with the post-agent script (push the
-#           branch, open the PR, comment, relabel).
+# workflow, into the side folder factory/ (the project goes in project/). The
+# run: blocks only call its scripts (scripts/, tested in tests/); the agent's
+# rules are in agent/.
 #
 # Projects call it at @main while part C is being built, then at a tag.
 #
@@ -48,7 +55,40 @@ env:
   CLAUDE_CODE_VERSION: "2.1.332"
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.branch.outputs.go }}
+      reason: ${{ steps.branch.outputs.reason }}
+      detail: ${{ steps.branch.outputs.detail }}
+    steps:
+      - name: Check out the factory's scripts (same commit as this workflow)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: factory
+          persist-credentials: false
+
+      - name: Make the App's token (branches and PRs only)
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.SF_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SF_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: read
+
+      - name: Check the build's branch
+        id: branch
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          ISSUE_NUMBER: ${{ inputs.issue-number }}
+        run: python3 "$GITHUB_WORKSPACE/factory/scripts/prepare_build.py" "$ISSUE_NUMBER"
+
   agent:
+    needs: prepare
+    if: needs.prepare.outputs.go == 'true'
     runs-on: ubuntu-latest
     # A cap on time, so a stuck run can't use up the Claude plan.
     timeout-minutes: 45
@@ -130,14 +170,15 @@ jobs:
           name: build-pr-result
           path: |
             ${{ runner.temp }}/sf/sf-result.json
+            ${{ runner.temp }}/sf/agent-meta.json
             ${{ runner.temp }}/sf/branch.txt
             ${{ runner.temp }}/sf/commit-count.txt
             ${{ runner.temp }}/sf/commits.bundle
           if-no-files-found: warn
           retention-days: 7
 
-  report:
-    needs: agent
+  finish:
+    needs: [prepare, agent]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -150,6 +191,7 @@ jobs:
           persist-credentials: false
 
       - name: Download the agent's result
+        if: needs.agent.result != 'skipped'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
@@ -162,15 +204,28 @@ jobs:
         with:
           client-id: ${{ secrets.SF_APP_CLIENT_ID }}
           private-key: ${{ secrets.SF_APP_PRIVATE_KEY }}
+          permission-contents: write
           permission-issues: write
+          permission-pull-requests: write
 
-      - name: Comment the result on the PR Order as the App (replaced in step C6)
+      # No agent runs in this job, so the token may stay in .git/config for the push.
+      - name: Check out the project
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          path: project
+          fetch-depth: 0
+
+      - name: Act on the result as the App (push, PR, findings, label, comment)
+        working-directory: project
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           ISSUE_NUMBER: ${{ inputs.issue-number }}
           AGENT_JOB: ${{ needs.agent.result }}
+          PREPARE_REASON: ${{ needs.prepare.outputs.reason }}
+          PREPARE_DETAIL: ${{ needs.prepare.outputs.detail }}
+          FACTORY_SHA: ${{ job.workflow_sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          python3 "$GITHUB_WORKSPACE/factory/scripts/write_report.py" "$RUNNER_TEMP/sf" "$ISSUE_NUMBER" "$AGENT_JOB" "$RUN_URL" \
-            > "$RUNNER_TEMP/comment.md"
-          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/comment.md"
+          mkdir --parents "$RUNNER_TEMP/sf"
+          python3 "$GITHUB_WORKSPACE/factory/scripts/finish_build.py" "$RUNNER_TEMP/sf" "$ISSUE_NUMBER"

@@ -1,0 +1,243 @@
+import json
+from pathlib import Path
+
+import pytest
+from build_result import (
+    AGENT_BLOCKED_REASONS,
+    AGENT_FAILED_REASONS,
+    OUTCOMES,
+    comment,
+    decide,
+    factory_branch,
+    findings_issue,
+    pr_body,
+    validate,
+)
+
+SCHEMA = json.loads(
+    (Path(__file__).parent.parent / "agent" / "result-schema.json").read_text()
+)
+FINDING = {
+    "document": "requirements.md",
+    "scenario": "CAP-2",
+    "gap": "Doesn't say whether text ending in a newline gets another",
+    "choice": "Keep the text as typed and always add one newline",
+}
+READY = {
+    "outcome": "ready_for_pr",
+    "pr_title": "Print help to stdout",
+    "pr_body": "Closes #24\n\n## What this changes\n\nHelp goes to stdout.",
+    "findings": [],
+}
+META = {"exit_code": 0, "timed_out": False, "subtype": "success", "num_turns": 12}
+
+
+def facts_of_run(**overrides):
+    facts = {
+        "refused": None,
+        "meta": META,
+        "result": READY,
+        "agent_job": "success",
+        "commit_count": 1,
+        "changed_files": ["src/myb/cli.py", "tests/test_cli.py"],
+        "branch_exists": False,
+        "branch": "cc/pr-order-24",
+    }
+    facts.update(overrides)
+    return facts
+
+
+def test_branch_name_comes_from_the_issue_number():
+    assert factory_branch(24) == "cc/pr-order-24"
+
+
+def test_schema_matches_the_codes_the_script_accepts():
+    props = SCHEMA["properties"]
+    assert tuple(props["outcome"]["enum"]) == OUTCOMES
+    assert set(props["reason"]["enum"]) == set(AGENT_BLOCKED_REASONS) | set(
+        AGENT_FAILED_REASONS
+    )
+    assert props["findings"]["items"]["required"] == [
+        "document",
+        "scenario",
+        "gap",
+        "choice",
+    ]
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        READY,
+        {
+            "outcome": "nothing_to_do",
+            "detail": "Help already prints to stdout.",
+            "findings": [],
+        },
+        {
+            "outcome": "blocked",
+            "reason": "requirement_missing",
+            "detail": "CAP-9 is not in requirements.md.",
+            "findings": [FINDING],
+        },
+        {
+            "outcome": "failed",
+            "reason": "checks_not_passing",
+            "detail": "ruff format fails on generated code.",
+        },
+    ],
+)
+def test_valid_results(result):
+    assert validate(result) == ""
+
+
+@pytest.mark.parametrize(
+    ("result", "problem"),
+    [
+        ("ready_for_pr", "not a JSON object"),
+        ({"outcome": "done"}, "unknown outcome"),
+        ({**READY, "pr_title": " "}, "needs a non-empty pr_title"),
+        ({k: v for k, v in READY.items() if k != "findings"}, "needs a findings list"),
+        (
+            {"outcome": "blocked", "reason": "tired", "detail": "x", "findings": []},
+            "not a reason code for blocked",
+        ),
+        (
+            {
+                "outcome": "blocked",
+                "reason": "no_commits",
+                "detail": "x",
+                "findings": [],
+            },
+            "not a reason code for blocked",
+        ),
+        (
+            {"outcome": "failed", "reason": "pr_order_unclear", "detail": "x"},
+            "not a reason code for failed",
+        ),
+        ({**READY, "findings": [{"document": "requirements.md"}]}, "finding 1 needs"),
+    ],
+)
+def test_invalid_results(result, problem):
+    assert problem in validate(result)
+
+
+def test_ready_for_pr_is_pushed():
+    decision = decide(**facts_of_run())
+    assert (decision.outcome, decision.push) == ("ready_for_pr", True)
+    assert decision.label == "sf:pr-order:status:pr-open"
+
+
+def test_refused_before_the_agent_started():
+    decision = decide(
+        **facts_of_run(
+            refused={"reason": "branch_exists", "detail": "PR #30 is still open."},
+            meta=None,
+            result=None,
+            agent_job="skipped",
+        )
+    )
+    assert (decision.outcome, decision.reason) == ("failed", "branch_exists")
+    assert decision.detail == "PR #30 is still open."
+
+
+@pytest.mark.parametrize(
+    ("overrides", "reason"),
+    [
+        ({"meta": None, "result": None, "agent_job": "failure"}, "agent_crashed"),
+        ({"meta": {**META, "timed_out": True}, "result": None}, "limit_reached"),
+        (
+            {"meta": {**META, "subtype": "error_max_turns"}, "result": None},
+            "limit_reached",
+        ),
+        (
+            {"meta": {**META, "exit_code": 1, "is_error": True}, "result": None},
+            "agent_crashed",
+        ),
+        ({"result": None}, "no_result"),
+        ({"result": {"outcome": "done"}}, "invalid_result"),
+        ({"commit_count": 0}, "no_commits"),
+        (
+            {"changed_files": ["src/myb/cli.py", "input-docs/requirements.md"]},
+            "input_docs_changed",
+        ),
+        ({"branch_exists": True}, "branch_exists"),
+        (
+            {"result": {"outcome": "nothing_to_do", "detail": "x", "findings": []}},
+            "invalid_result",
+        ),
+    ],
+)
+def test_the_scripts_checks_override_the_agent(overrides, reason):
+    decision = decide(**facts_of_run(**overrides))
+    assert (decision.outcome, decision.reason, decision.push) == (
+        "failed",
+        reason,
+        False,
+    )
+    assert decision.label == "sf:pr-order:status:failed"
+
+
+def test_input_docs_detail_names_the_files():
+    decision = decide(**facts_of_run(changed_files=["input-docs/testing.md"]))
+    assert "input-docs/testing.md" in decision.detail
+
+
+def test_blocked_keeps_the_agents_reason_and_discards_commits():
+    result = {
+        "outcome": "blocked",
+        "reason": "documents_conflict",
+        "detail": "CAP-1 and CAP-2 disagree about the trailing newline.",
+        "findings": [FINDING],
+    }
+    decision = decide(**facts_of_run(result=result, commit_count=2))
+    assert (decision.outcome, decision.reason, decision.push) == (
+        "blocked",
+        "documents_conflict",
+        False,
+    )
+    assert decision.findings == [FINDING]
+    assert decision.label == "sf:pr-order:status:blocked"
+
+
+def test_nothing_to_do_without_commits():
+    result = {"outcome": "nothing_to_do", "detail": "Already done.", "findings": []}
+    decision = decide(**facts_of_run(result=result, commit_count=0))
+    assert (decision.outcome, decision.push) == ("nothing_to_do", False)
+
+
+def test_pr_body_adds_closes_and_the_build_record():
+    facts = {"run_url": "https://example.invalid/run/1", "commits": ["abc123"]}
+    body = pr_body("## What this changes\n\nHelp.", 24, facts, 31)
+    assert body.startswith("Closes #24\n\n## What this changes")
+    assert "Findings about the Input Documents: #31" in body
+    assert "- Run: https://example.invalid/run/1" in body
+    assert "- Commits: abc123" in body
+
+
+def test_pr_body_keeps_an_existing_closes_line():
+    body = pr_body(READY["pr_body"], 24, {}, None)
+    assert body.count("Closes #24") == 1
+    assert "Findings" not in body
+
+
+def test_findings_issue_lists_each_finding():
+    title, body = findings_issue(24, [FINDING], "https://example.invalid/run/1")
+    assert title == "Input Document findings from the build of #24"
+    assert "| requirements.md | CAP-2 | Doesn't say" in body
+
+
+def test_comment_for_a_failed_run_gives_reason_and_next_step():
+    decision = decide(**facts_of_run(changed_files=["input-docs/testing.md"]))
+    text = comment(decision, 24, {"run_url": "u"}, None, None, commits_discarded=True)
+    assert "**failed** (`input_docs_changed`)" in text
+    assert "The agent's commits were not pushed." in text
+    assert "Next: make the document change first" in text
+
+
+def test_comment_for_a_pr():
+    decision = decide(**facts_of_run())
+    text = comment(decision, 24, {}, {"number": 30}, 31, commits_discarded=False)
+    assert text.startswith("Built #24: opened PR #30 for review.")
+    assert "#31" in text
+    assert "Next:" not in text
