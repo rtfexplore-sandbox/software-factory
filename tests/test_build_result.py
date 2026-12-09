@@ -204,6 +204,7 @@ def test_nothing_to_do_without_commits():
     result = {"outcome": "nothing_to_do", "detail": "Already done.", "findings": []}
     decision = decide(**facts_of_run(result=result, commit_count=0))
     assert (decision.outcome, decision.push) == ("nothing_to_do", False)
+    assert decision.label == "sf:pr-order:status:nothing-to-do"
 
 
 def test_pr_body_adds_closes_and_the_build_record():

@@ -53,8 +53,7 @@ INPUT_DOCS = "input-docs/"
 STATUS_PREFIX = "sf:pr-order:status:"
 STATUS_LABELS = {
     "ready_for_pr": STATUS_PREFIX + "pr-open",
-    # No status label of its own yet: it waits for a person, like blocked.
-    "nothing_to_do": STATUS_PREFIX + "blocked",
+    "nothing_to_do": STATUS_PREFIX + "nothing-to-do",
     "blocked": STATUS_PREFIX + "blocked",
     "failed": STATUS_PREFIX + "failed",
 }
