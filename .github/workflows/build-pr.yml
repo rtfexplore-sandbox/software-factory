@@ -4,15 +4,20 @@
 # check job has confirmed the PR Order is ready to build. It runs in the
 # project repo's context and gets only the secrets the caller names.
 #
-#   token   makes a short-lived token for the factory's GitHub App, limited
-#           to the calling repo and to issues and contents.
-#   agent   STAND-IN until step C5: says which PR Order it would build. It
-#           holds no GitHub token, and C5 keeps it that way.
-#   report  as the App, comments on the PR Order that the run reached the end.
-#           Step C6 replaces this with the post-agent script (push the branch,
-#           open the PR, comment, relabel).
+#   agent   the Build PR Agent. Set-up steps use a read-only App token to
+#           check out the project and save the PR Order to a file. Then
+#           Claude Code runs the project's /build-pr skill headless (no
+#           person to answer), with NO GitHub token, and returns a
+#           structured result. The result and the agent's commits are
+#           saved as the run's "build-pr-result" artifact.
+#   report  as the App, comments the agent's result on the PR Order.
+#           Step C6 replaces this with the post-agent script (push the
+#           branch, open the PR, comment, relabel).
 #
 # Projects call it at @main while part C is being built, then at a tag.
+#
+# What the project must provide (v0.1): a /build-pr skill in .claude/skills,
+# scripts/setup, and optionally .devcontainer/install-tools.sh for its tools.
 
 name: Build PR
 
@@ -34,29 +39,207 @@ on:
 # Nothing from the built-in token. The App token does the GitHub work.
 permissions: {}
 
+env:
+  # Claude Code version, pinned. Change it on purpose, not by accident.
+  CLAUDE_CODE_VERSION: "2.1.332"
+
 jobs:
   agent:
     runs-on: ubuntu-latest
+    # A cap on time, so a stuck run can't use up the Claude plan.
+    timeout-minutes: 45
     steps:
-      - name: Stand-in for the Build PR Agent (replaced in step C5)
+      - name: Make a read-only App token (set-up steps only)
+        id: read-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.SF_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SF_APP_PRIVATE_KEY }}
+          permission-contents: read
+          permission-issues: read
+
+      - name: Check out the project
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ steps.read-token.outputs.token }}
+          # The whole history, so the agent's commits can be bundled.
+          fetch-depth: 0
+          # Leave no token in .git/config for the agent to find.
+          persist-credentials: false
+
+      - name: Save the PR Order to a file and set the commit author
         env:
+          GH_TOKEN: ${{ steps.read-token.outputs.token }}
+          ISSUE_NUMBER: ${{ inputs.issue-number }}
+          APP_SLUG: ${{ steps.read-token.outputs.app-slug }}
+        run: |
+          mkdir --parents "$RUNNER_TEMP/sf"
+          # The issue, its labels, and only the comments by the owner,
+          # organization members and collaborators: the agent takes
+          # instructions from no one else.
+          gh issue view "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" \
+            --json number,title,state,labels,body,comments \
+            --jq '{number, title, state,
+                   labels: [.labels[].name],
+                   body,
+                   comments: [.comments[]
+                     | select(.authorAssociation == "OWNER"
+                              or .authorAssociation == "MEMBER"
+                              or .authorAssociation == "COLLABORATOR")
+                     | {author: .author.login, created_at: .createdAt, body}]}' \
+            > "$RUNNER_TEMP/sf/pr-order.json"
+          # Commits are authored by the App's bot account.
+          user_id="$(gh api "/users/${APP_SLUG}%5Bbot%5D" --jq .id)"
+          git config --global user.name "${APP_SLUG}[bot]"
+          git config --global user.email "${user_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+
+      - name: Install the tools and set up the project
+        run: |
+          if [ -f .devcontainer/install-tools.sh ]; then
+            bash .devcontainer/install-tools.sh
+          fi
+          scripts/setup
+          npm install --global "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+          claude --version
+
+      - name: Run the Build PR Agent
+        id: agent
+        env:
+          # The only credential in this step: the Claude subscription token.
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           ISSUE_NUMBER: ${{ inputs.issue-number }}
         run: |
-          echo "The Build PR Agent would now build PR Order #$ISSUE_NUMBER (step C5)." \
-            | tee --append "$GITHUB_STEP_SUMMARY"
-          # Show that this step holds no GitHub token: names only, never values.
-          if env | grep --quiet --extended-regexp '^(GH_TOKEN|GITHUB_TOKEN)='; then
+          # Refuse to start if a GitHub token is in this step's environment.
+          # Names only, never values.
+          if env | grep --quiet --extended-regexp '^(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN)='; then
             echo "A GitHub token is in the agent step's environment. Stopping."
             exit 1
           fi
-          echo "No GitHub token in the agent step's environment." \
-            | tee --append "$GITHUB_STEP_SUMMARY"
+          echo "No GitHub token in the agent step's environment." >> "$GITHUB_STEP_SUMMARY"
+
+          sf="$RUNNER_TEMP/sf"
+
+          # Changes to the /build-pr skill for an unattended run.
+          cat > "$sf/unattended.md" <<EOF
+          You are the Software Factory's Build PR Agent, running unattended in GitHub Actions.
+          Nobody can answer a question during this run. Follow the /build-pr skill, with these changes:
+
+          - Step 1: there is no GitHub access, so don't run gh. The PR Order (title, state,
+            labels, body, and the comments from people with write access) is in
+            $sf/pr-order.json. The workflow has already checked that it is open, labelled
+            ready and not blocked.
+          - Wherever the skill says to stop and ask, or to ask the person: don't ask. End the
+            run with outcome "blocked", and in message say what is missing and which kind of
+            gap it is (local to this PR Order, or an Input Document).
+          - When the Input Documents don't settle a detail and a sensible choice exists, make
+            it, finish the build, and list each such choice in findings (document, scenario,
+            choice). Findings don't block. Return an empty findings list if there are none.
+          - Step 4: you are already on an up-to-date main. Don't pull; just create the branch.
+          - Never push, and never try to reach GitHub or the internet.
+          - Step 7: don't print the title and body for a person. Return them in the structured
+            result: outcome "ready_for_pr", branch, pr_title, pr_body, and a one- or
+            two-sentence message.
+          - If the build can't be finished (for example a check fails and you can't fix it
+            within the PR Order), return outcome "failed" with the reason in message.
+          EOF
+
+          cat > "$sf/result-schema.json" <<'EOF'
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["outcome", "message", "findings"],
+            "properties": {
+              "outcome": {"type": "string", "enum": ["ready_for_pr", "blocked", "failed"]},
+              "message": {"type": "string"},
+              "branch": {"type": "string"},
+              "pr_title": {"type": "string"},
+              "pr_body": {"type": "string"},
+              "findings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["document", "scenario", "choice"],
+                  "properties": {
+                    "document": {"type": "string"},
+                    "scenario": {"type": "string"},
+                    "choice": {"type": "string"}
+                  }
+                }
+              }
+            }
+          }
+          EOF
+
+          # dontAsk: anything not on the allowed list is refused, not asked.
+          status=0
+          claude --print "/build-pr $ISSUE_NUMBER" \
+            --append-system-prompt "$(cat "$sf/unattended.md")" \
+            --add-dir "$sf" \
+            --permission-mode dontAsk \
+            --allowedTools "Read,Edit,Write,Glob,Grep,TodoWrite,Bash(uv run *),Bash(uv sync *),Bash(git status *),Bash(git diff *),Bash(git log *),Bash(git show *),Bash(git add *),Bash(git commit *),Bash(git switch *),Bash(git branch *),Bash(git rev-parse *),Bash(git restore *),Bash(ls *),Bash(cat *),Bash(head *),Bash(tail *),Bash(grep *),Bash(find *),Bash(wc *),Bash(mkdir *)" \
+            --disallowedTools "Bash(git push *),Bash(gh *),Bash(curl *),Bash(wget *),WebFetch,WebSearch" \
+            --max-turns 150 \
+            --output-format json \
+            --json-schema "$(cat "$sf/result-schema.json")" \
+            > "$sf/agent-output.json" || status=$?
+
+          # Keep only the structured result; the full output stays on the runner.
+          jq '.structured_output // empty' "$sf/agent-output.json" > "$sf/sf-result.json" || true
+          {
+            echo "Claude Code exit code: $status"
+            echo "Turns: $(jq '.num_turns // "unknown"' "$sf/agent-output.json" 2>/dev/null)"
+            echo "Minutes: $(jq '((.duration_ms // 0) / 60000 | floor)' "$sf/agent-output.json" 2>/dev/null)"
+            echo "Outcome: $(jq --raw-output '.outcome // "none"' "$sf/sf-result.json" 2>/dev/null)"
+          } | tee --append "$GITHUB_STEP_SUMMARY"
+
+          if [ ! -s "$sf/sf-result.json" ]; then
+            echo "The agent ended without a structured result."
+            exit 1
+          fi
+
+      - name: Save the agent's commits
+        if: always() && steps.agent.outcome != 'skipped'
+        run: |
+          sf="$RUNNER_TEMP/sf"
+          branch="$(git branch --show-current)"
+          echo "$branch" > "$sf/branch.txt"
+          count="$(git rev-list --count "origin/main..HEAD" 2>/dev/null || echo 0)"
+          echo "$count" > "$sf/commit-count.txt"
+          if [ "$count" -gt 0 ]; then
+            # A git bundle: the commits in one file, for step C6 to push.
+            git bundle create "$sf/commits.bundle" "origin/main..$branch"
+          fi
+          echo "Branch: $branch, commits: $count" >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "Uncommitted changes were left on the runner (not saved)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload the result
+        if: always() && steps.agent.outcome != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-pr-result
+          path: |
+            ${{ runner.temp }}/sf/sf-result.json
+            ${{ runner.temp }}/sf/branch.txt
+            ${{ runner.temp }}/sf/commit-count.txt
+            ${{ runner.temp }}/sf/commits.bundle
+          if-no-files-found: warn
+          retention-days: 7
 
   report:
     needs: agent
     if: always()
     runs-on: ubuntu-latest
     steps:
+      - name: Download the agent's result
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: build-pr-result
+          path: ${{ runner.temp }}/sf
+
       - name: Make the App's token
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -64,19 +247,32 @@ jobs:
           client-id: ${{ secrets.SF_APP_CLIENT_ID }}
           private-key: ${{ secrets.SF_APP_PRIVATE_KEY }}
           permission-issues: write
-      - name: Comment on the PR Order as the App (replaced in step C6)
+
+      - name: Comment the result on the PR Order as the App (replaced in step C6)
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           ISSUE_NUMBER: ${{ inputs.issue-number }}
-          AGENT_RESULT: ${{ needs.agent.result }}
+          AGENT_JOB: ${{ needs.agent.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          sf="$RUNNER_TEMP/sf"
+          result="$sf/sf-result.json"
           body="$RUNNER_TEMP/comment.md"
-          {
-            echo "The factory's build run for #$ISSUE_NUMBER reached the end (agent step: $AGENT_RESULT)."
-            echo
-            echo "This is a stand-in run: the Build PR Agent comes in step C5 and the PR in step C6."
-            echo
-            echo "[Run log]($RUN_URL)"
-          } > "$body"
+          if [ -s "$result" ] && jq --exit-status '.outcome' "$result" > /dev/null 2>&1; then
+            {
+              echo "Build PR Agent result for #$ISSUE_NUMBER: **$(jq --raw-output '.outcome' "$result")**"
+              echo
+              jq --raw-output '.message' "$result"
+              echo
+              echo "- Branch: \`$(cat "$sf/branch.txt" 2>/dev/null)\`, commits: $(cat "$sf/commit-count.txt" 2>/dev/null || echo 0)"
+              echo "- PR title: $(jq --raw-output '.pr_title // "(none)"' "$result")"
+              echo "- Findings about the Input Documents: $(jq '.findings | length' "$result")"
+              jq --raw-output '.findings[] | "  - \(.document), \(.scenario): \(.choice)"' "$result"
+              echo
+              echo "No PR yet: step C6 adds pushing the branch and opening the PR."
+            } > "$body"
+          else
+            echo "The Build PR Agent ended without a valid result for #$ISSUE_NUMBER (agent job: $AGENT_JOB)." > "$body"
+          fi
+          printf '\n[Run log](%s)\n' "$RUN_URL" >> "$body"
           gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$body"
