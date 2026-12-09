@@ -1,0 +1,8 @@
+# actionlint settings.
+paths:
+  .github/workflows/build-pr.yml:
+    ignore:
+      # job.workflow_repository and job.workflow_sha are GitHub contexts that
+      # actionlint 1.7.12 doesn't know yet. GitHub documents them in
+      # https://docs.github.com/en/actions/reference/workflows-and-actions/contexts
+      - 'property "workflow_(repository|sha)" is not defined'

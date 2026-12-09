@@ -1,0 +1,154 @@
+"""Run the Build PR Agent: the project's /build-pr skill, headless.
+
+Refuses to start if a GitHub token is in its environment. Runs Claude Code
+with the unattended rules (agent/unattended.md) and the result schema
+(agent/result-schema.json), and writes the structured result to
+sf-result.json in the work folder. Exits 1 if there is no valid result.
+
+Usage: python3 run_agent.py ISSUE_NUMBER WORK_DIR AGENT_DIR
+  WORK_DIR   holds pr-order.json; the agent's output is written here
+  AGENT_DIR  the factory's agent/ folder
+Run it in the project's checkout, with CLAUDE_CODE_OAUTH_TOKEN set.
+"""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+GITHUB_TOKEN_NAMES = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN")
+OUTCOMES = ("ready_for_pr", "blocked", "failed")
+
+# dontAsk mode refuses anything not on this list instead of asking.
+ALLOWED_TOOLS = [
+    "Read",
+    "Edit",
+    "Write",
+    "Glob",
+    "Grep",
+    "TodoWrite",
+    "Bash(uv run *)",
+    "Bash(uv sync *)",
+    "Bash(git status *)",
+    "Bash(git diff *)",
+    "Bash(git log *)",
+    "Bash(git show *)",
+    "Bash(git add *)",
+    "Bash(git commit *)",
+    "Bash(git switch *)",
+    "Bash(git branch *)",
+    "Bash(git rev-parse *)",
+    "Bash(git restore *)",
+    "Bash(ls *)",
+    "Bash(cat *)",
+    "Bash(head *)",
+    "Bash(tail *)",
+    "Bash(grep *)",
+    "Bash(find *)",
+    "Bash(wc *)",
+    "Bash(mkdir *)",
+]
+DISALLOWED_TOOLS = [
+    "Bash(git push *)",
+    "Bash(gh *)",
+    "Bash(curl *)",
+    "Bash(wget *)",
+    "WebFetch",
+    "WebSearch",
+]
+MAX_TURNS = 150
+
+
+def github_token_names(env: dict) -> list[str]:
+    return [name for name in GITHUB_TOKEN_NAMES if name in env]
+
+
+def unattended_prompt(template: Path, pr_order_path: str) -> str:
+    return template.read_text().replace("{pr_order_path}", pr_order_path)
+
+
+def build_command(
+    issue_number: int, prompt: str, work_dir: str, schema: str
+) -> list[str]:
+    return [
+        "claude",
+        "--print",
+        f"/build-pr {issue_number}",
+        "--append-system-prompt",
+        prompt,
+        "--add-dir",
+        work_dir,
+        "--permission-mode",
+        "dontAsk",
+        "--allowedTools",
+        ",".join(ALLOWED_TOOLS),
+        "--disallowedTools",
+        ",".join(DISALLOWED_TOOLS),
+        "--max-turns",
+        str(MAX_TURNS),
+        "--output-format",
+        "json",
+        "--json-schema",
+        schema,
+    ]
+
+
+def extract_result(output: dict) -> dict | None:
+    result = output.get("structured_output")
+    if not isinstance(result, dict) or result.get("outcome") not in OUTCOMES:
+        return None
+    return result
+
+
+def summarize(lines: list[str]) -> None:
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    for line in lines:
+        print(line)
+        if summary:
+            with open(summary, "a") as f:
+                f.write(line + "\n")
+
+
+def main() -> int:
+    issue_number, work_dir, agent_dir = sys.argv[1:4]
+    work, agent = Path(work_dir), Path(agent_dir)
+
+    found = github_token_names(os.environ)
+    if found:
+        print(f"A GitHub token ({', '.join(found)}) is in the agent's environment.")
+        return 1
+    summarize(["No GitHub token in the agent step's environment."])
+
+    command = build_command(
+        int(issue_number),
+        unattended_prompt(agent / "unattended.md", str(work / "pr-order.json")),
+        str(work),
+        (agent / "result-schema.json").read_text(),
+    )
+    completed = subprocess.run(command, capture_output=True, text=True)
+    # The full output stays on the runner; the log shows only a summary.
+    (work / "agent-output.json").write_text(completed.stdout)
+    try:
+        output = json.loads(completed.stdout)
+    except ValueError:
+        output = {}
+
+    result = extract_result(output)
+    summarize(
+        [
+            f"Claude Code exit code: {completed.returncode}",
+            f"Turns: {output.get('num_turns', 'unknown')}",
+            f"Minutes: {output.get('duration_ms', 0) // 60000}",
+            f"Outcome: {result['outcome'] if result else 'none'}",
+        ]
+    )
+    if result is None:
+        print("The agent ended without a valid structured result.")
+        return 1
+    (work / "sf-result.json").write_text(json.dumps(result, indent=2) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,28 @@
+[project]
+name = "software-factory"
+version = "0.1.0"
+description = "The Software Factory's workflows and the scripts they call."
+readme = "README.md"
+# The scripts run on the GitHub runner's own Python 3, with no packages.
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "ruff",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["scripts"]
+
+[tool.ruff]
+line-length = 88
+
+[tool.ruff.lint]
+# E/F: errors, I: import order, UP: modern Python, B: likely bugs
+select = ["E", "F", "I", "UP", "B"]
