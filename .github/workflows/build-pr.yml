@@ -1,0 +1,82 @@
+# Build PR: the factory's build run for one PR Order.
+#
+# A project repo calls this from its own "SF build PR" workflow, after its
+# check job has confirmed the PR Order is ready to build. It runs in the
+# project repo's context and gets only the secrets the caller names.
+#
+#   token   makes a short-lived token for the factory's GitHub App, limited
+#           to the calling repo and to issues and contents.
+#   agent   STAND-IN until step C5: says which PR Order it would build. It
+#           holds no GitHub token, and C5 keeps it that way.
+#   report  as the App, comments on the PR Order that the run reached the end.
+#           Step C6 replaces this with the post-agent script (push the branch,
+#           open the PR, comment, relabel).
+#
+# Projects call it at @main while part C is being built, then at a tag.
+
+name: Build PR
+
+on:
+  workflow_call:
+    inputs:
+      issue-number:
+        description: The PR Order's issue number in the calling repo.
+        required: true
+        type: number
+    secrets:
+      SF_APP_ID:
+        required: true
+      SF_APP_PRIVATE_KEY:
+        required: true
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: true
+
+# Nothing from the built-in token. The App token does the GitHub work.
+permissions: {}
+
+jobs:
+  agent:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Stand-in for the Build PR Agent (replaced in step C5)
+        env:
+          ISSUE_NUMBER: ${{ inputs.issue-number }}
+        run: |
+          echo "The Build PR Agent would now build PR Order #$ISSUE_NUMBER (step C5)." \
+            | tee --append "$GITHUB_STEP_SUMMARY"
+          # Show that this step holds no GitHub token: names only, never values.
+          if env | grep --quiet --extended-regexp '^(GH_TOKEN|GITHUB_TOKEN)='; then
+            echo "A GitHub token is in the agent step's environment. Stopping."
+            exit 1
+          fi
+          echo "No GitHub token in the agent step's environment." \
+            | tee --append "$GITHUB_STEP_SUMMARY"
+
+  report:
+    needs: agent
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Make the App's token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.SF_APP_ID }}
+          private-key: ${{ secrets.SF_APP_PRIVATE_KEY }}
+          permission-issues: write
+      - name: Comment on the PR Order as the App (replaced in step C6)
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          ISSUE_NUMBER: ${{ inputs.issue-number }}
+          AGENT_RESULT: ${{ needs.agent.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          body="$RUNNER_TEMP/comment.md"
+          {
+            echo "The factory's build run for #$ISSUE_NUMBER reached the end (agent step: $AGENT_RESULT)."
+            echo
+            echo "This is a stand-in run: the Build PR Agent comes in step C5 and the PR in step C6."
+            echo
+            echo "[Run log]($RUN_URL)"
+          } > "$body"
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$body"
