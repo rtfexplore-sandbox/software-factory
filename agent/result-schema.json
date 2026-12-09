@@ -1,0 +1,25 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["outcome", "message", "findings"],
+  "properties": {
+    "outcome": {"type": "string", "enum": ["ready_for_pr", "blocked", "failed"]},
+    "message": {"type": "string"},
+    "branch": {"type": "string"},
+    "pr_title": {"type": "string"},
+    "pr_body": {"type": "string"},
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["document", "scenario", "choice"],
+        "properties": {
+          "document": {"type": "string"},
+          "scenario": {"type": "string"},
+          "choice": {"type": "string"}
+        }
+      }
+    }
+  }
+}
