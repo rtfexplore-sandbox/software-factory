@@ -1,0 +1,40 @@
+# The Software Factory's labels: name, colour and description for each.
+# The factory's setup creates the labels from this file.
+#
+# Naming: types are `sf:type:<type>`. Everything else is four-part,
+# `sf:<type>:<family>:<value>`. A PR Order has exactly one status label.
+
+labels:
+  # Types
+  - name: "sf:type:pr-order"
+    color: "1d76db"
+    description: "A PR Order: an issue that produces exactly one PR"
+  - name: "sf:type:bug-report"
+    color: "d73a4a"
+    description: "A possible bug, not yet judged"
+  - name: "sf:type:input-doc-change"
+    color: "0052cc"
+    description: "An Input Document needs to change"
+
+  # PR Order status (exactly one per PR Order)
+  - name: "sf:pr-order:status:draft"
+    color: "ededed"
+    description: "Being written, not released"
+  - name: "sf:pr-order:status:ready"
+    color: "0e8a16"
+    description: "Approved to build"
+  - name: "sf:pr-order:status:building"
+    color: "fbca04"
+    description: "An agent is building it"
+  - name: "sf:pr-order:status:pr-open"
+    color: "5319e7"
+    description: "A PR is waiting for a human"
+  - name: "sf:pr-order:status:blocked"
+    color: "d876e3"
+    description: "The agent stopped and needs something"
+  - name: "sf:pr-order:status:nothing-to-do"
+    color: "c2e0c6"
+    description: "Nothing to build: the code already does it"
+  - name: "sf:pr-order:status:failed"
+    color: "b60205"
+    description: "The run gave up or broke"

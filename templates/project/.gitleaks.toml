@@ -1,0 +1,8 @@
+# Gitleaks settings: the secret scanner used by the pre-commit hook and, later, the PR checks.
+# Start from Gitleaks' built-in rules. Add an allowlist here only for a proven false alarm,
+# with a comment saying why.
+
+title = "gitleaks config"
+
+[extend]
+useDefault = true

@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Runs the project's linter and format check, without changing any file. The
+# pre-commit hook, the factory's PR checks and the build skill call it, so it
+# must exit non-zero when something is wrong.
+# Placeholder: replace the lines below with the project's lint and format check.
+set -euo pipefail
+
+echo "lint: no linter yet (scripts/lint is still the factory's placeholder)"

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# One-time setup for a fresh clone or Codespace. Turns on the repo's git hooks.
+# Add what this project needs below it, such as installing its packages.
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+
+git config --local core.hooksPath .githooks
+echo "setup: git hooks turned on (core.hooksPath = .githooks)"

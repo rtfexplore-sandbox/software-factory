@@ -1,0 +1,8 @@
+# Dependabot opens a PR each week when a GitHub Action has a newer version.
+# Add an entry for the project's own packages (such as "uv" or "npm").
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
