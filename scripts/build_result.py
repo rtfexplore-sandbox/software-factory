@@ -16,6 +16,8 @@ choice (what the builder did).
 
 from dataclasses import dataclass, field
 
+from github_api import STATUS_PREFIX
+
 OUTCOMES = ("ready_for_pr", "nothing_to_do", "blocked", "failed")
 
 # Reason codes the agent may pick, with a one-sentence detail.
@@ -30,6 +32,7 @@ AGENT_FAILED_REASONS = ("checks_not_passing", "other")
 
 # Reason codes only the scripts assign, from facts they check themselves.
 SCRIPT_REASONS = (
+    "prepare_failed",
     "no_result",
     "invalid_result",
     "no_commits",
@@ -50,7 +53,8 @@ REQUIRED_FIELDS = {
 
 INPUT_DOCS = "input-docs/"
 
-STATUS_PREFIX = "sf:pr-order:status:"
+# Set by the prepare job when the build goes ahead.
+BUILDING_LABEL = STATUS_PREFIX + "building"
 STATUS_LABELS = {
     "ready_for_pr": STATUS_PREFIX + "pr-open",
     "nothing_to_do": STATUS_PREFIX + "nothing-to-do",
@@ -71,9 +75,14 @@ class Decision:
     detail: str = ""
     push: bool = False
     findings: list = field(default_factory=list)
+    # Set when the PR Order's status should not follow the outcome: a refusal
+    # because a PR is already open leaves the PR Order on pr-open.
+    status: str = ""
 
     @property
     def label(self) -> str:
+        if self.status:
+            return STATUS_PREFIX + self.status
         return STATUS_LABELS[self.outcome]
 
 
@@ -116,6 +125,7 @@ def touched_input_docs(changed_files: list[str]) -> list[str]:
 def decide(
     *,
     refused: dict | None,
+    prepare_job: str = "success",
     meta: dict | None,
     result,
     agent_job: str,
@@ -128,7 +138,15 @@ def decide(
     first and override what the agent says."""
     if refused:
         # The prepare job stopped the build before the agent started.
-        return failed(refused.get("reason", "other"), refused.get("detail", ""))
+        decision = failed(refused.get("reason", "other"), refused.get("detail", ""))
+        decision.status = refused.get("status", "")
+        return decision
+    if prepare_job != "success":
+        return failed(
+            "prepare_failed",
+            f"The prepare job (the branch check) ended ({prepare_job}) before the"
+            " agent started, so nothing was built. The run log says why.",
+        )
 
     if meta is None:
         return failed(

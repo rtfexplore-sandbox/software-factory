@@ -9,6 +9,7 @@ def test_no_branch_builds():
         "delete": False,
         "reason": "",
         "detail": "",
+        "status": "",
     }
 
 
@@ -16,6 +17,8 @@ def test_branch_with_an_open_pr_is_refused():
     result = plan(BRANCH, True, [{"number": 30, "state": "open", "merged_at": None}])
     assert (result["go"], result["reason"]) == (False, "branch_exists")
     assert "PR #30" in result["detail"]
+    # The PR is still waiting for review, so the PR Order stays on pr-open.
+    assert result["status"] == "pr-open"
 
 
 def test_branch_with_a_merged_pr_is_refused():
@@ -23,6 +26,7 @@ def test_branch_with_a_merged_pr_is_refused():
     result = plan(BRANCH, True, [pr])
     assert (result["go"], result["reason"]) == (False, "branch_exists")
     assert "already merged" in result["detail"]
+    assert result["status"] == ""
 
 
 def test_branch_whose_pr_was_closed_unmerged_is_deleted():
@@ -32,6 +36,7 @@ def test_branch_whose_pr_was_closed_unmerged_is_deleted():
         "delete": True,
         "reason": "",
         "detail": "",
+        "status": "",
     }
 
 

@@ -11,8 +11,9 @@ The agent never holds a GitHub token; this script runs in a later job.
 
 Usage: python3 finish_build.py WORK_DIR ISSUE_NUMBER   (in the project checkout)
 Environment: GH_TOKEN (the App's token), GITHUB_REPOSITORY, RUN_URL,
-AGENT_JOB (the agent job's result), PREPARE_REASON and PREPARE_DETAIL (set
-when the prepare job refused), FACTORY_SHA, CLAUDE_CODE_VERSION.
+AGENT_JOB and PREPARE_JOB (the jobs' results), PREPARE_REASON, PREPARE_DETAIL
+and PREPARE_STATUS (set when the prepare job refused), FACTORY_SHA,
+CLAUDE_CODE_VERSION.
 Exits 1 when the outcome is failed, so the run shows red.
 """
 
@@ -22,10 +23,10 @@ import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.parse import quote
 
 import build_result
 from build_result import Decision, decide, factory_branch
+from github_api import gh_api, set_status
 from prepare_build import branch_on_github
 
 
@@ -33,18 +34,6 @@ def git(*args: str) -> str:
     return subprocess.run(
         ["git", *args], check=True, capture_output=True, text=True
     ).stdout.strip()
-
-
-def gh_api(method: str, path: str, payload: dict | None = None) -> dict | list:
-    completed = subprocess.run(
-        ["gh", "api", "--method", method, path]
-        + (["--input", "-"] if payload is not None else []),
-        input=json.dumps(payload) if payload is not None else None,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    return json.loads(completed.stdout) if completed.stdout.strip() else {}
 
 
 def read_json(path: Path):
@@ -75,14 +64,6 @@ def load_commits(work: Path, branch: str) -> tuple[str, list[str], list[str]]:
     return head, commits, [path for path in changed if path]
 
 
-def set_status(repo: str, issue: int, label: str) -> None:
-    labels = gh_api("GET", f"repos/{repo}/issues/{issue}/labels")
-    for name in (item["name"] for item in labels):
-        if name.startswith(build_result.STATUS_PREFIX) and name != label:
-            gh_api("DELETE", f"repos/{repo}/issues/{issue}/labels/{quote(name)}")
-    gh_api("POST", f"repos/{repo}/issues/{issue}/labels", {"labels": [label]})
-
-
 def main() -> int:
     work, issue = Path(sys.argv[1]), int(sys.argv[2])
     env = os.environ
@@ -93,12 +74,17 @@ def main() -> int:
     result = read_json(work / "sf-result.json")
     head, commits, changed = load_commits(work, read_text(work / "branch.txt"))
     refused = (
-        {"reason": env["PREPARE_REASON"], "detail": env.get("PREPARE_DETAIL", "")}
+        {
+            "reason": env["PREPARE_REASON"],
+            "detail": env.get("PREPARE_DETAIL", ""),
+            "status": env.get("PREPARE_STATUS", ""),
+        }
         if env.get("PREPARE_REASON")
         else None
     )
     decision = decide(
         refused=refused,
+        prepare_job=env.get("PREPARE_JOB", "success"),
         meta=meta,
         result=result,
         agent_job=env.get("AGENT_JOB", "unknown"),
