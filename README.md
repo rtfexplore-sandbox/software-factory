@@ -4,6 +4,7 @@ A software factory built on GitHub: AI agents build from issues.
 ## What's here
 
 - `.github/workflows/build-pr.yml`: the build run a project calls when a PR Order is labelled ready. Three jobs: prepare (check the build's branch, `scripts/prepare_build.py`), agent (the Build PR Agent, `scripts/run_agent.py`) and finish (push, PR, findings issue, label and comment as the App, `scripts/finish_build.py`, with the rules in `scripts/build_result.py`).
+- `.github/workflows/clear-status.yml`: called by a project when a PR Order closes; takes its status label off as the App (`scripts/clear_status.py`), because a closed PR Order carries none.
 - `.github/workflows/checks.yml`: this repo's own PR checks (actionlint, tests, lint).
 - `scripts/`: the logic the workflows call. A workflow's `run:` block holds only a few lines that call these; each script has tests in `tests/`.
 - `agent/`: the Build PR Agent's unattended rules and the shape of its result.
