@@ -26,8 +26,14 @@ def test_prompt_names_the_pr_order_file(tmp_path):
 
 
 def test_command_runs_the_skill_without_push_or_web():
-    command = build_command(24, "PROMPT", "/tmp/sf", '{"type": "object"}')
-    assert command[:3] == ["claude", "--print", "/build-pr 24"]
+    command = build_command(24, "PROMPT", "/tmp/sf", '{"type": "object"}', "/f/plugin")
+    assert command[:5] == [
+        "claude",
+        "--print",
+        "/sf:build-pr 24",
+        "--plugin-dir",
+        "/f/plugin",
+    ]
     assert command[command.index("--append-system-prompt") + 1] == "PROMPT"
     assert command[command.index("--add-dir") + 1] == "/tmp/sf"
     assert command[command.index("--permission-mode") + 1] == "dontAsk"
