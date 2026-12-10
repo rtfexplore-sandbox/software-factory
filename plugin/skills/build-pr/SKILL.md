@@ -57,7 +57,7 @@ The slug is two to four lowercase words from the PR Order's title, joined with h
 
 ## 5. Build it, test first
 
-For each piece of expected behaviour in the PR Order, in order:
+For each scenario the PR Order covers (its ids point to `input-docs/requirements.md`), or each piece of behaviour in the sections it names, in order:
 
 1. Write the test first, following `input-docs/testing.md` (its levels, its test names such as `test_cap_1_...`, its rules for test data).
 2. Run just that test and see it **fail** for the reason you expect. If it passes already, say so and don't add code for it.
