@@ -1,0 +1,103 @@
+"""The cascade: when an issue is closed as done, start the PR Orders waiting on it.
+
+A PR Order that was set ready while still blocked is moved to waiting by the
+go-button check (check_pr_order.py). When one of its blockers is closed as done
+(state reason "completed", as when a merged PR closes its PR Order), this
+script looks at every issue the closed one was blocking:
+
+  waiting, and no open blocker left   -> comment, then set ready. Adding the
+                                         ready label is the go-button, so the
+                                         build starts.
+  draft, and no open blocker left     -> comment only. A draft is never
+                                         started: it is the person's waypoint.
+  anything else                       -> left alone.
+
+An issue closed as not planned starts nothing. This is a plain script, not an
+agent, so the same closed issue always starts the same PR Orders.
+
+Usage: python3 start_next.py ISSUE_NUMBER
+Needs GH_TOKEN (issues: write) and GITHUB_REPOSITORY.
+Standard library only, so it runs before anything is installed.
+"""
+
+import os
+import sys
+
+from github_api import STATUS_PREFIX, gh_api, set_status
+
+TYPE_LABEL = "sf:type:pr-order"
+READY_LABEL = STATUS_PREFIX + "ready"
+WAITING_LABEL = STATUS_PREFIX + "waiting"
+DRAFT_LABEL = STATUS_PREFIX + "draft"
+
+
+def plan(closed: dict, dependents: list[tuple[dict, list[dict]]]) -> list[tuple]:
+    """What to do for each issue the closed one was blocking.
+
+    dependents: each blocked issue with every issue that blocks it.
+    Returns (action, issue number, comment) with action "start" or "note".
+    """
+    if closed.get("state_reason") != "completed":
+        return []
+    done = f"#{closed['number']} ({closed['title']}) is done"
+    actions = []
+    for issue, blockers in dependents:
+        labels = {label["name"] for label in issue["labels"]}
+        if issue["state"] != "open" or TYPE_LABEL not in labels:
+            continue
+        if any(b["state"] != "closed" for b in blockers):
+            continue
+        if WAITING_LABEL in labels:
+            actions.append(
+                ("start", issue["number"], f"{done}, so this PR Order starts now.")
+            )
+        elif DRAFT_LABEL in labels:
+            actions.append(
+                (
+                    "note",
+                    issue["number"],
+                    f"{done}, and nothing blocks this PR Order now. "
+                    "It is a draft, so the chain stops here: add the "
+                    f"`{READY_LABEL}` label when you want it built.",
+                )
+            )
+    return actions
+
+
+def comment(repo: str, issue: int, body: str) -> None:
+    gh_api("POST", f"repos/{repo}/issues/{issue}/comments", {"body": body})
+
+
+def main(argv: list[str]) -> int:
+    repo, number = os.environ["GITHUB_REPOSITORY"], int(argv[0])
+    closed = gh_api("GET", f"repos/{repo}/issues/{number}")
+    # GitHub allows at most 50 "blocked by" links per issue, so one page is enough.
+    blocking = gh_api(
+        "GET", f"repos/{repo}/issues/{number}/dependencies/blocking?per_page=100"
+    )
+    dependents = [
+        (
+            issue,
+            gh_api(
+                "GET",
+                f"repos/{repo}/issues/{issue['number']}"
+                "/dependencies/blocked_by?per_page=100",
+            ),
+        )
+        for issue in blocking
+    ]
+    actions = plan(closed, dependents)
+    for action, issue, body in actions:
+        comment(repo, issue, body)
+        if action == "start":
+            set_status(repo, issue, READY_LABEL)
+            print(f"Started #{issue}.")
+        else:
+            print(f"Told draft #{issue} that nothing blocks it now.")
+    if not actions:
+        print(f"#{number} closed; no PR Order to start.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

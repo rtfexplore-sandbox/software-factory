@@ -6,8 +6,11 @@
 #
 #   check    as the App, a plain script (scripts/check_pr_order.py) checks the
 #            issue is open, is a PR Order, still has the ready label, and
-#            every issue it is "blocked by" is closed. If not, it comments on
-#            the issue saying why, and nothing else runs.
+#            every issue it is "blocked by" is closed. If its only problem is
+#            open blockers, it moves the PR Order from ready to waiting and
+#            says so on the issue; the cascade (start-next.yml) starts it
+#            later. Any other problem: it comments on the issue saying why.
+#            Either way nothing else runs.
 #   prepare  as the App, checks the build's branch cc/pr-order-N before any
 #            Claude use. An open or merged PR on it stops the build
 #            (branch_exists); a leftover branch with a closed or no PR is
@@ -63,6 +66,8 @@ env:
 jobs:
   check:
     runs-on: ubuntu-latest
+    outputs:
+      outcome: ${{ steps.check.outputs.outcome }}
     steps:
       - name: Check out the factory's scripts (same commit as this workflow)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -72,7 +77,7 @@ jobs:
           path: factory
           persist-credentials: false
 
-      - name: Make the App's token (read the issue, comment on it)
+      - name: Make the App's token (read the issue, its label, comment on it)
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
@@ -92,8 +97,10 @@ jobs:
           tee --append "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/check.md"
           exit "$status"
 
-      - name: Say on the issue why the build didn't start
-        if: failure() && steps.check.outcome == 'failure'
+      - name: Say on the issue why the build didn't start, or what it waits for
+        if: >-
+          (failure() && steps.check.outcome == 'failure')
+          || steps.check.outputs.outcome == 'wait'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           ISSUE_NUMBER: ${{ inputs.issue-number }}
@@ -110,6 +117,7 @@ jobs:
 
   prepare:
     needs: check
+    if: needs.check.outputs.outcome == 'go'
     runs-on: ubuntu-latest
     outputs:
       go: ${{ steps.branch.outputs.go }}
@@ -236,8 +244,8 @@ jobs:
   finish:
     needs: [check, prepare, agent]
     # Runs whatever prepare and agent did, but not when the check stopped the
-    # build: the check has already said why on the issue.
-    if: always() && needs.check.result == 'success'
+    # build or made it wait: the check has already said so on the issue.
+    if: always() && needs.check.outputs.outcome == 'go'
     runs-on: ubuntu-latest
     steps:
       - name: Check out the factory's scripts (same commit as this workflow)

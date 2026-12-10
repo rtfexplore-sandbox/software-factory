@@ -4,10 +4,18 @@ A build may start only if the issue is open, is a PR Order, still has the ready
 label, and every issue it is "blocked by" is closed. This is a plain script, not
 an agent, so the decision to start a build is always the same for the same issue.
 
+One of three outcomes, written to GITHUB_OUTPUT as `outcome`:
+  go       the build starts.
+  wait     the PR Order is ready and its only problem is open blockers. Its
+           status label changes from ready to waiting, and the cascade
+           (start_next.py) sets it ready again once every blocker is closed
+           as done.
+  refuse   anything else. The issue gets a comment saying why.
+
 Usage: python3 scripts/check_pr_order.py ISSUE_NUMBER
 Reads the issue through the `gh` command, using GH_TOKEN and GITHUB_REPOSITORY
-from the environment. Prints a message in Markdown. Exits 0 if the build can
-start, 1 if it can't.
+from the environment. Prints a message in Markdown. Exits 0 for go and wait,
+1 for refuse.
 Standard library only, so it runs before anything is installed.
 """
 
@@ -16,10 +24,13 @@ import os
 import subprocess
 import sys
 
+from github_api import STATUS_PREFIX, set_status
+
 # Each problem starts with a reason code, in the same style as the codes the
 # rest of the build run uses (scripts/build_result.py).
 TYPE_LABEL = "sf:type:pr-order"
-READY_LABEL = "sf:pr-order:status:ready"
+READY_LABEL = STATUS_PREFIX + "ready"
+WAITING_LABEL = STATUS_PREFIX + "waiting"
 
 
 def problems(issue: dict, blockers: list[dict]) -> list[str]:
@@ -42,6 +53,27 @@ def problems(issue: dict, blockers: list[dict]) -> list[str]:
                 "which is still open."
             )
     return found
+
+
+def waiting_on(issue: dict, blockers: list[dict]) -> list[dict]:
+    """The open blockers, if they are the only reason the build can't start."""
+    open_blockers = [b for b in blockers if b["state"] != "closed"]
+    return [] if problems(issue, []) else open_blockers
+
+
+def names(blockers: list[dict]) -> str:
+    named = [f"#{b['number']} ({b['title']})" for b in blockers]
+    return named[0] if len(named) == 1 else ", ".join(named[:-1]) + " and " + named[-1]
+
+
+def waiting_message(number: int, blockers: list[dict]) -> str:
+    """What the run says, on the summary page and the issue, when it waits."""
+    them = "it is" if len(blockers) == 1 else "they are"
+    return (
+        f"PR Order #{number} is waiting for {names(blockers)}. "
+        f"It starts by itself when {them} closed as done. "
+        "Nothing to do now."
+    )
 
 
 def message(number: int, found: list[str]) -> str:
@@ -80,8 +112,16 @@ def main(argv: list[str]) -> int:
     blocked_by = f"repos/{repo}/issues/{number}/dependencies/blocked_by?per_page=100"
     blockers = github(blocked_by)
     found = problems(issue, blockers)
-    print(message(number, found))
-    return 1 if found else 0
+    waiting = waiting_on(issue, blockers)
+    if waiting:
+        set_status(repo, number, WAITING_LABEL)
+        outcome, text = "wait", waiting_message(number, waiting)
+    else:
+        outcome, text = ("refuse" if found else "go"), message(number, found)
+    print(text)
+    with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+        output.write(f"outcome={outcome}\n")
+    return 1 if outcome == "refuse" else 0
 
 
 if __name__ == "__main__":

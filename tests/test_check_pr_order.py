@@ -77,3 +77,82 @@ def test_the_message_for_a_build_that_cannot_start_lists_each_problem():
         f"Fix this, then take the `{READY}` label off and put it back on "
         "to try again."
     )
+
+
+# Waiting: a PR Order that is ready but still blocked waits for its blockers.
+
+WAITING = "sf:pr-order:status:waiting"
+
+
+def test_a_ready_pr_order_whose_only_problem_is_open_blockers_waits():
+    blockers = [blocker(11, "closed"), blocker(15, "open")]
+    assert check_pr_order.waiting_on(issue(), blockers) == [blocker(15, "open")]
+
+
+def test_a_pr_order_that_can_be_built_does_not_wait():
+    assert check_pr_order.waiting_on(issue(), [blocker(11, "closed")]) == []
+
+
+def test_a_blocked_issue_with_another_problem_is_refused_not_waiting():
+    # Not a PR Order, or not ready, or closed: those are refusals, said as now.
+    blockers = [blocker(15, "open")]
+    assert check_pr_order.waiting_on(issue(labels=(READY,)), blockers) == []
+    assert check_pr_order.waiting_on(issue(labels=(TYPE,)), blockers) == []
+    assert check_pr_order.waiting_on(issue(state="closed"), blockers) == []
+
+
+def test_the_waiting_message_names_each_open_blocker():
+    message = check_pr_order.waiting_message(
+        21, [blocker(15, "open"), blocker(18, "open")]
+    )
+    assert message == (
+        "PR Order #21 is waiting for #15 (Issue 15) and #18 (Issue 18). "
+        "It starts by itself when they are closed as done. "
+        "Nothing to do now."
+    )
+
+
+def test_the_waiting_message_for_one_blocker():
+    message = check_pr_order.waiting_message(21, [blocker(15, "open")])
+    assert message == (
+        "PR Order #21 is waiting for #15 (Issue 15). "
+        "It starts by itself when it is closed as done. "
+        "Nothing to do now."
+    )
+
+
+def run_main(monkeypatch, tmp_path, the_issue, blockers):
+    """Run main() against made-up GitHub answers; return (code, labels set, output)."""
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+
+    def github(path):
+        return blockers if "blocked_by" in path else the_issue
+
+    statuses = []
+    monkeypatch.setattr(check_pr_order, "github", github)
+    monkeypatch.setattr(
+        check_pr_order, "set_status", lambda repo, n, label: statuses.append(label)
+    )
+    code = check_pr_order.main(["check_pr_order.py", "21"])
+    return code, statuses, output.read_text()
+
+
+def test_main_says_go_for_a_buildable_pr_order(monkeypatch, tmp_path):
+    code, statuses, output = run_main(monkeypatch, tmp_path, issue(), [])
+    assert (code, statuses, output) == (0, [], "outcome=go\n")
+
+
+def test_main_moves_a_blocked_ready_pr_order_to_waiting(monkeypatch, tmp_path):
+    code, statuses, output = run_main(
+        monkeypatch, tmp_path, issue(), [blocker(15, "open")]
+    )
+    assert (code, statuses, output) == (0, [WAITING], "outcome=wait\n")
+
+
+def test_main_refuses_anything_else(monkeypatch, tmp_path):
+    code, statuses, output = run_main(
+        monkeypatch, tmp_path, issue(labels=(READY,)), [blocker(15, "open")]
+    )
+    assert (code, statuses, output) == (1, [], "outcome=refuse\n")
