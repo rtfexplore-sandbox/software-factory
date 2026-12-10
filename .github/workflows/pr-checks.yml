@@ -1,0 +1,87 @@
+# PR checks: the factory's checks for every pull request in a project.
+#
+# A project calls this from its own small "SF PR checks" workflow, in a job
+# named sf, so the checks show on the PR as "sf / tests", "sf / lint",
+# "sf / secret-scan" and "sf / dependency-review", the names the main-branch
+# ruleset requires (templates/rulesets/sf-protect-main.json).
+#
+#   tests              the project's own scripts/test
+#   lint               the project's own scripts/lint (lint and format check)
+#   secret-scan        Gitleaks over every commit on the PR's branch
+#   dependency-review  fails if the PR adds a package with a known vulnerability
+#
+# tests and lint first run the project's .devcontainer/install-tools.sh (if
+# any) and scripts/setup, the same set-up the Codespace and the build use, so
+# the factory never needs to know the project's language.
+# Each action is pinned to a full commit id (with its version in a comment).
+
+name: PR checks
+
+on:
+  workflow_call:
+
+# Read only. No job here needs more.
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the project's tools and set it up
+        run: |
+          if [ -f .devcontainer/install-tools.sh ]; then bash .devcontainer/install-tools.sh; fi
+          scripts/setup
+      - name: Run the project's tests
+        run: scripts/test
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the project's tools and set it up
+        run: |
+          if [ -f .devcontainer/install-tools.sh ]; then bash .devcontainer/install-tools.sh; fi
+          scripts/setup
+      - name: Run the project's lint and format check
+        run: scripts/lint
+
+  secret-scan:
+    runs-on: ubuntu-latest
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+      # From gitleaks_8.30.1_checksums.txt on the Gitleaks release page.
+      GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the whole history, so every commit is scanned
+          persist-credentials: false
+      - name: Install Gitleaks
+        run: |
+          tarball="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl --silent --show-error --fail --location --output "$tarball" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${tarball}"
+          echo "${GITLEAKS_SHA256}  ${tarball}" | sha256sum --check
+          tar --extract --gzip --file "$tarball" gitleaks
+      # HEAD only: every commit this PR would bring into main, and the history
+      # under it. Other branches are not scanned, so a secret on one of them
+      # can't turn every PR red.
+      - name: Scan for secrets
+        run: |
+          config=()
+          if [ -f .gitleaks.toml ]; then config=(--config .gitleaks.toml); fi
+          ./gitleaks git --redact --verbose --log-opts=HEAD "${config[@]}"
+
+  dependency-review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1

@@ -10,6 +10,7 @@ Copy the whole folder into the root of the new repository. After that the projec
 |---|---|
 | `.github/workflows/sf-build-pr.yml` | The go button: the ready label calls the factory's `build-pr.yml` |
 | `.github/workflows/sf-pr-order-closed.yml` | Takes the status label off a PR Order when it closes |
+| `.github/workflows/sf-pr-checks.yml` | The PR checks: calls the factory's `pr-checks.yml`, which runs `scripts/test`, `scripts/lint`, a secret scan and a dependency review |
 | `.github/sf-labels.yml` | The factory's labels, created by setup |
 | `.github/ISSUE_TEMPLATE/` | The PR Order and Input Document change forms |
 | `.github/pull_request_template.md` | The sections every PR fills in |
@@ -26,7 +27,7 @@ Copy the whole folder into the root of the new repository. After that the projec
 
 Each file is a GitHub ruleset, in the format that Settings → Rules → Rulesets → "Import a ruleset" and the rulesets API take.
 
-- `sf-protect-main.json`: changes reach `main` only through a squash-merged PR with one approval and the required checks green (`tests`, `lint`, `secret-scan`, `dependency-review`, the names step E4's shared checks must use). Its bypass list is empty.
+- `sf-protect-main.json`: changes reach `main` only through a squash-merged PR with one approval and the required checks green (`sf / tests`, `sf / lint`, `sf / secret-scan` and `sf / dependency-review`, from the factory's `pr-checks.yml`). Its bypass list is empty.
 - `sf-agent-branches.json`: every branch except `cc/…`, `claude/…` and `dependabot/…` is locked, so the factory's App can write only to `cc/` branches. The repository's admins bypass it, so the human can still merge. (The admin role's id, 5, is to be confirmed when the first project is set up.)
 
 Still by hand on purpose: adding the secrets, and writing the project's own Input Documents.

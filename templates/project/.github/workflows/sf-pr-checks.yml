@@ -1,0 +1,22 @@
+# PR checks: runs the Software Factory's checks on every pull request.
+#
+# Calls pr-checks.yml in software-factory, which runs this project's own
+# scripts/test and scripts/lint, a secret scan and a dependency review. The
+# job is named sf, so the checks show as "sf / tests", "sf / lint",
+# "sf / secret-scan" and "sf / dependency-review": the names the main-branch
+# ruleset requires. Add the project's own extra checks in another workflow.
+
+name: SF PR checks
+
+on:
+  pull_request:
+
+# Read only. The factory's checks need nothing more.
+permissions:
+  contents: read
+
+jobs:
+  sf:
+    uses: rtfexplore-sandbox/software-factory/.github/workflows/pr-checks.yml@main
+    permissions:
+      contents: read
