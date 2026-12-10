@@ -15,7 +15,7 @@
 #            ahead, it sets the PR Order's status label to building.
 #   agent    the Build PR Agent. Set-up steps use a read-only App token to
 #            check out the project and save the PR Order to a file. Then
-#            Claude Code runs the project's /build-pr skill headless (no
+#            Claude Code runs the factory's /sf:build-pr skill headless (no
 #            person to answer), with NO GitHub token, and returns a
 #            structured result (agent/result-schema.json). The result, the
 #            run's facts and the agent's commits are saved as the run's
@@ -32,8 +32,9 @@
 #
 # Projects call it at @main while part C is being built, then at a tag.
 #
-# What the project must provide (v0.1): a /build-pr skill in .claude/skills,
-# scripts/setup, and optionally .devcontainer/install-tools.sh for its tools.
+# What the project must provide (v0.1): a CLAUDE.md whose Commands section
+# lists its checks, scripts/setup, and optionally .devcontainer/install-tools.sh
+# for its tools.
 
 name: Build PR
 

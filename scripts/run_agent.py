@@ -1,10 +1,11 @@
-"""Run the Build PR Agent: the project's /build-pr skill, headless.
+"""Run the Build PR Agent: the factory's /sf:build-pr skill, headless.
 
 Refuses to start if a GitHub token is in its environment. Runs Claude Code
-with the unattended rules (agent/unattended.md) and the result schema
-(agent/result-schema.json). Writes the structured result to sf-result.json
-and the facts of the run (exit code, turns, minutes, limits hit) to
-agent-meta.json, in the work folder. finish_build.py judges both. Exits 1 if
+with the factory's plugin (plugin/, next to AGENT_DIR), the unattended rules
+(agent/unattended.md) and the result schema (agent/result-schema.json).
+Writes the structured result to sf-result.json and the facts of the run
+(exit code, turns, minutes, limits hit) to agent-meta.json, in the work
+folder. finish_build.py judges both. Exits 1 if
 there is no structured result.
 
 Usage: python3 run_agent.py ISSUE_NUMBER WORK_DIR AGENT_DIR
@@ -72,12 +73,14 @@ def unattended_prompt(template: Path, pr_order_path: str) -> str:
 
 
 def build_command(
-    issue_number: int, prompt: str, work_dir: str, schema: str
+    issue_number: int, prompt: str, work_dir: str, schema: str, plugin_dir: str
 ) -> list[str]:
     return [
         "claude",
         "--print",
-        f"/build-pr {issue_number}",
+        f"/sf:build-pr {issue_number}",
+        "--plugin-dir",
+        plugin_dir,
         "--append-system-prompt",
         prompt,
         "--add-dir",
@@ -140,6 +143,7 @@ def main() -> int:
         unattended_prompt(agent / "unattended.md", str(work / "pr-order.json")),
         str(work),
         (agent / "result-schema.json").read_text(),
+        str(agent.parent / "plugin"),
     )
     timed_out = False
     try:

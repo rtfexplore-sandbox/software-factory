@@ -1,0 +1,7 @@
+{
+  "name": "sf",
+  "description": "The Software Factory's skills for Claude Code: /sf:build-pr builds one PR Order test-first.",
+  "author": {
+    "name": "Software Factory"
+  }
+}

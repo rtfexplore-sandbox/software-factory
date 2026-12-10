@@ -8,6 +8,7 @@ A software factory built on GitHub: AI agents build from issues.
 - `.github/workflows/checks.yml`: this repo's own PR checks (actionlint, tests, lint).
 - `scripts/`: the logic the workflows call. A workflow's `run:` block holds only a few lines that call these; each script has tests in `tests/`.
 - `agent/`: the Build PR Agent's unattended rules and the shape of its result.
+- `plugin/`: the factory as a Claude Code plugin named `sf`. Its skill `/sf:build-pr` builds one PR Order test-first. The unattended run loads it with `--plugin-dir`; a project's Codespace loads it too, so both paths use the same copy.
 
 ## Checks
 
