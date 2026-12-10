@@ -1,46 +1,41 @@
 name: PR Order
-description: Everything a coding agent needs to build exactly one pull request.
+description: Commission one pull request, in plain language.
 title: "PR Order: "
 labels: ["sf:type:pr-order", "sf:pr-order:status:draft"]
 body:
   - type: markdown
     attributes:
       value: |
-        A PR Order produces exactly one pull request. Keep it small enough to review in one sitting.
+        A PR Order commissions exactly one pull request. Write it so a business reader can see what work is being ordered.
+        The exact behaviour lives in the Input Documents; how to build it is the builder's job. So name no files, functions or variables here.
+        If this order must wait for another issue, use GitHub's "blocked by" link, never words in this form.
   - type: textarea
-    id: goal
+    id: commissioned
     attributes:
-      label: Goal
-      description: What this PR should achieve, in one or two sentences.
+      label: What is being commissioned
+      description: In plain language, what the person using the product will be able to do once this is built, and why it matters. A short paragraph.
     validations:
       required: true
   - type: textarea
-    id: behaviour
+    id: covers
     attributes:
-      label: Expected behaviour
-      description: What a user does and what they should see. These become the tests, written first.
+      label: What it covers in the Input Documents
+      description: The scenario ids this order builds, such as CAP-1, or the section names when there is no scenario.
       placeholder: |
-        - Given ..., when I run ..., then ...
-    validations:
-      required: true
-  - type: textarea
-    id: input-documents
-    attributes:
-      label: Input documents
-      description: The sections of the documents in input-docs/ that this PR Order relies on.
+        - CAP-1 Capture text
     validations:
       required: true
   - type: textarea
     id: out-of-scope
     attributes:
-      label: Out of scope
-      description: What this PR must not change.
+      label: Not part of this order
+      description: In plain language, what this order does not include, so the builder doesn't start on it and the reviewer doesn't expect it.
     validations:
-      required: false
+      required: true
   - type: textarea
     id: notes
     attributes:
       label: Notes
-      description: Anything else the builder should know.
+      description: Anything else the builder or reviewer should know. Not for ordering between orders (use "blocked by") and not for design choices (those go in the Input Documents).
     validations:
       required: false
