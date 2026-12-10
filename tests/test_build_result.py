@@ -139,6 +139,30 @@ def test_refused_before_the_agent_started():
     )
     assert (decision.outcome, decision.reason) == ("failed", "branch_exists")
     assert decision.detail == "PR #30 is still open."
+    assert decision.label == "sf:pr-order:status:failed"
+
+
+def test_refused_because_a_pr_is_open_leaves_pr_open():
+    refused = {
+        "reason": "branch_exists",
+        "detail": "PR #30 is still open.",
+        "status": "pr-open",
+    }
+    decision = decide(
+        **facts_of_run(refused=refused, meta=None, result=None, agent_job="skipped")
+    )
+    assert (decision.outcome, decision.reason) == ("failed", "branch_exists")
+    assert decision.label == "sf:pr-order:status:pr-open"
+
+
+def test_a_broken_prepare_job_is_named():
+    decision = decide(
+        **facts_of_run(
+            prepare_job="failure", meta=None, result=None, agent_job="skipped"
+        )
+    )
+    assert (decision.outcome, decision.reason) == ("failed", "prepare_failed")
+    assert "prepare job" in decision.detail
 
 
 @pytest.mark.parametrize(

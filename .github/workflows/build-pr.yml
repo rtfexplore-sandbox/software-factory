@@ -7,7 +7,8 @@
 #   prepare  as the App, checks the build's branch cc/pr-order-N before any
 #            Claude use. An open or merged PR on it stops the build
 #            (branch_exists); a leftover branch with a closed or no PR is
-#            deleted (scripts/prepare_build.py says why).
+#            deleted (scripts/prepare_build.py says why). When the build goes
+#            ahead, it sets the PR Order's status label to building.
 #   agent    the Build PR Agent. Set-up steps use a read-only App token to
 #            check out the project and save the PR Order to a file. Then
 #            Claude Code runs the project's /build-pr skill headless (no
@@ -61,6 +62,7 @@ jobs:
       go: ${{ steps.branch.outputs.go }}
       reason: ${{ steps.branch.outputs.reason }}
       detail: ${{ steps.branch.outputs.detail }}
+      status: ${{ steps.branch.outputs.status }}
     steps:
       - name: Check out the factory's scripts (same commit as this workflow)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -70,16 +72,17 @@ jobs:
           path: factory
           persist-credentials: false
 
-      - name: Make the App's token (branches and PRs only)
+      - name: Make the App's token (branches, PRs and the status label)
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ secrets.SF_APP_CLIENT_ID }}
           private-key: ${{ secrets.SF_APP_PRIVATE_KEY }}
           permission-contents: write
+          permission-issues: write
           permission-pull-requests: read
 
-      - name: Check the build's branch
+      - name: Check the build's branch, and set the building label
         id: branch
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -224,6 +227,8 @@ jobs:
           AGENT_JOB: ${{ needs.agent.result }}
           PREPARE_REASON: ${{ needs.prepare.outputs.reason }}
           PREPARE_DETAIL: ${{ needs.prepare.outputs.detail }}
+          PREPARE_STATUS: ${{ needs.prepare.outputs.status }}
+          PREPARE_JOB: ${{ needs.prepare.result }}
           FACTORY_SHA: ${{ job.workflow_sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
