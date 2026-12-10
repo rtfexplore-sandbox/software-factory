@@ -1,0 +1,51 @@
+# Clear status: takes the status label off a PR Order that has been closed.
+#
+# A closed PR Order carries no status label (the label rules, Build Plan A6):
+# complete (closed by its merged PR) and cancelled (closed as not planned) are
+# both shown by the issue being closed. A project calls this from its own
+# "SF PR Order closed" workflow when an issue labelled as a PR Order closes.
+# As the App, scripts/clear_status.py removes every sf:pr-order:status:* label.
+
+name: Clear status
+
+on:
+  workflow_call:
+    inputs:
+      issue-number:
+        description: The closed PR Order's issue number in the calling repo.
+        required: true
+        type: number
+    secrets:
+      SF_APP_CLIENT_ID:
+        required: true
+      SF_APP_PRIVATE_KEY:
+        required: true
+
+# Nothing from the built-in token. The App token does the GitHub work.
+permissions: {}
+
+jobs:
+  clear:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the factory's scripts (same commit as this workflow)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: factory
+          persist-credentials: false
+
+      - name: Make the App's token (the status label only)
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.SF_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SF_APP_PRIVATE_KEY }}
+          permission-issues: write
+
+      - name: Remove the status label
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          ISSUE_NUMBER: ${{ inputs.issue-number }}
+        run: python3 "$GITHUB_WORKSPACE/factory/scripts/clear_status.py" "$ISSUE_NUMBER"
