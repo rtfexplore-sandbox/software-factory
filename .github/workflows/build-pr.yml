@@ -1,9 +1,13 @@
 # Build PR: the factory's build run for one PR Order.
 #
-# A project repo calls this from its own "SF build PR" workflow, after its
-# check job has confirmed the PR Order is ready to build. It runs in the
-# project repo's context and gets only the secrets the caller names.
+# A project repo calls this from its own "SF build PR" workflow when the
+# ready label is added to an issue. It runs in the project repo's context and
+# gets only the secrets the caller names.
 #
+#   check    as the App, a plain script (scripts/check_pr_order.py) checks the
+#            issue is open, is a PR Order, still has the ready label, and
+#            every issue it is "blocked by" is closed. If not, it comments on
+#            the issue saying why, and nothing else runs.
 #   prepare  as the App, checks the build's branch cc/pr-order-N before any
 #            Claude use. An open or merged PR on it stops the build
 #            (branch_exists); a leftover branch with a closed or no PR is
@@ -56,7 +60,55 @@ env:
   CLAUDE_CODE_VERSION: "2.1.332"
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the factory's scripts (same commit as this workflow)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: factory
+          persist-credentials: false
+
+      - name: Make the App's token (read the issue, comment on it)
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.SF_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SF_APP_PRIVATE_KEY }}
+          permission-issues: write
+
+      - name: Check the PR Order can be built
+        id: check
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          ISSUE_NUMBER: ${{ inputs.issue-number }}
+        run: |
+          status=0
+          python3 "$GITHUB_WORKSPACE/factory/scripts/check_pr_order.py" "$ISSUE_NUMBER" \
+            > "$RUNNER_TEMP/check.md" || status=$?
+          tee --append "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/check.md"
+          exit "$status"
+
+      - name: Say on the issue why the build didn't start
+        if: failure() && steps.check.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          ISSUE_NUMBER: ${{ inputs.issue-number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          body="$RUNNER_TEMP/comment.md"
+          if [ -s "$RUNNER_TEMP/check.md" ]; then
+            cat "$RUNNER_TEMP/check.md" > "$body"
+          else
+            echo "The build for #$ISSUE_NUMBER did not start: the check itself broke." > "$body"
+          fi
+          printf '\n[Run log](%s)\n' "$RUN_URL" >> "$body"
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$body"
+
   prepare:
+    needs: check
     runs-on: ubuntu-latest
     outputs:
       go: ${{ steps.branch.outputs.go }}
@@ -181,8 +233,10 @@ jobs:
           retention-days: 7
 
   finish:
-    needs: [prepare, agent]
-    if: always()
+    needs: [check, prepare, agent]
+    # Runs whatever prepare and agent did, but not when the check stopped the
+    # build: the check has already said why on the issue.
+    if: always() && needs.check.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Check out the factory's scripts (same commit as this workflow)
