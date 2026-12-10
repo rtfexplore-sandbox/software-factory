@@ -1,0 +1,46 @@
+name: PR Order
+description: Everything a coding agent needs to build exactly one pull request.
+title: "PR Order: "
+labels: ["sf:type:pr-order", "sf:pr-order:status:draft"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A PR Order produces exactly one pull request. Keep it small enough to review in one sitting.
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What this PR should achieve, in one or two sentences.
+    validations:
+      required: true
+  - type: textarea
+    id: behaviour
+    attributes:
+      label: Expected behaviour
+      description: What a user does and what they should see. These become the tests, written first.
+      placeholder: |
+        - Given ..., when I run ..., then ...
+    validations:
+      required: true
+  - type: textarea
+    id: input-documents
+    attributes:
+      label: Input documents
+      description: The sections of the documents in input-docs/ that this PR Order relies on.
+    validations:
+      required: true
+  - type: textarea
+    id: out-of-scope
+    attributes:
+      label: Out of scope
+      description: What this PR must not change.
+    validations:
+      required: false
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Anything else the builder should know.
+    validations:
+      required: false

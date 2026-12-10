@@ -1,0 +1,32 @@
+# Templates
+
+What a new project gets from the factory, beside what it calls from the factory at run time (the build workflow, its scripts and the `/sf:build-pr` skill in `plugin/`).
+
+## `project/`: files copied in once, then owned by the project
+
+Copy the whole folder into the root of the new repository. After that the project changes them as it needs to.
+
+| File | What it is for |
+|---|---|
+| `.github/workflows/sf-build-pr.yml` | The go button: the ready label calls the factory's `build-pr.yml` |
+| `.github/workflows/sf-pr-order-closed.yml` | Takes the status label off a PR Order when it closes |
+| `.github/sf-labels.yml` | The factory's labels, created by setup |
+| `.github/ISSUE_TEMPLATE/` | The PR Order and Input Document change forms |
+| `.github/pull_request_template.md` | The sections every PR fills in |
+| `.github/dependabot.yml` | Weekly updates for GitHub Actions. Add the project's own package ecosystem |
+| `.claude/settings.json` | Claude Code may not read `.env` files, merge PRs or push to `main` |
+| `CLAUDE.md` | The rules every coding agent follows, and the project's Commands |
+| `.githooks/pre-commit`, `.gitleaks.toml` | Secret scan and `scripts/lint` before each commit |
+| `.devcontainer/` | The Codespace: Claude Code, Gitleaks and the factory's plugin. Change the image for the project's language |
+| `scripts/setup`, `scripts/test`, `scripts/lint` | Placeholders the project fills in. The pre-commit hook, the build skill and the PR checks call them, so their names stay the same in every project |
+| `input-docs/` | Blank Input Documents to fill in before the first PR Order |
+| `SECURITY.md` | How to report a security problem privately |
+
+## `rulesets/`: settings applied once, by setup
+
+Each file is a GitHub ruleset, in the format that Settings → Rules → Rulesets → "Import a ruleset" and the rulesets API take.
+
+- `sf-protect-main.json`: changes reach `main` only through a squash-merged PR with one approval and the required checks green (`tests`, `lint`, `secret-scan`, `dependency-review`, the names step E4's shared checks must use). Its bypass list is empty.
+- `sf-agent-branches.json`: every branch except `cc/…`, `claude/…` and `dependabot/…` is locked, so the factory's App can write only to `cc/` branches. The repository's admins bypass it, so the human can still merge. (The admin role's id, 5, is to be confirmed when the first project is set up.)
+
+Still by hand on purpose: adding the secrets, and writing the project's own Input Documents.

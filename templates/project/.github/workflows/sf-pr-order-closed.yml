@@ -1,0 +1,30 @@
+# Clear a closed PR Order's status label.
+#
+# A closed PR Order carries no status label: complete (closed by its merged
+# PR) and cancelled (closed as not planned) are both shown by the issue being
+# closed. When an issue labelled sf:type:pr-order closes, this calls
+# clear-status.yml in software-factory, which removes every
+# sf:pr-order:status:* label as the factory's App. Other issues are skipped.
+
+name: SF PR Order closed
+
+# The title each run gets in the Actions list, for example "#31: closed".
+run-name: "#${{ github.event.issue.number }}: closed"
+
+on:
+  issues:
+    types: [closed]
+
+# Nothing by default. The factory's workflow uses the App's token.
+permissions: {}
+
+jobs:
+  clear-status:
+    if: contains(github.event.issue.labels.*.name, 'sf:type:pr-order')
+    uses: rtfexplore-sandbox/software-factory/.github/workflows/clear-status.yml@main
+    permissions: {}
+    with:
+      issue-number: ${{ github.event.issue.number }}
+    secrets:
+      SF_APP_CLIENT_ID: ${{ secrets.SF_APP_CLIENT_ID }}
+      SF_APP_PRIVATE_KEY: ${{ secrets.SF_APP_PRIVATE_KEY }}

@@ -1,0 +1,49 @@
+# Start a build: the Software Factory's "go button".
+#
+# Runs when a label is added to an issue. It goes on only for the ready label
+# (sf:pr-order:status:ready); any other label ends the run at once, skipped.
+# It then calls build-pr.yml in software-factory (at @main while the factory
+# is being built), passing the secrets by name (SF_APP_CLIENT_ID,
+# SF_APP_PRIVATE_KEY, CLAUDE_CODE_OAUTH_TOKEN), never `secrets: inherit`.
+# The factory's first job checks the issue is open, is a PR Order, still has
+# the ready label and isn't blocked, and says on the issue if it can't start.
+#
+# Only people with Triage access or more can add labels, so only they can
+# start a build. Workflows always run from main, so a branch can't change this.
+
+name: SF build PR
+
+# The title each run gets in the Actions list, issue number first: "#31: build"
+# for the ready label (a go-button press), otherwise "#31: label <name> added",
+# which ends at once, skipped. The factory's App adds status labels during a
+# build, so those rows are expected and harmless.
+run-name: >-
+  ${{ github.event.label.name == 'sf:pr-order:status:ready'
+  && format('#{0}: build', github.event.issue.number)
+  || format('#{0}: label {1} added', github.event.issue.number, github.event.label.name) }}
+
+on:
+  issues:
+    types: [labeled]
+
+# Nothing by default. Each job asks for only what it needs.
+permissions: {}
+
+# One run at a time per issue: a second ready label waits for the first run.
+concurrency:
+  group: sf-build-pr-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event.label.name == 'sf:pr-order:status:ready'
+    # The factory's build run. It runs here, in this repo, and gets only the
+    # three secrets named below.
+    uses: rtfexplore-sandbox/software-factory/.github/workflows/build-pr.yml@main
+    permissions: {}
+    with:
+      issue-number: ${{ github.event.issue.number }}
+    secrets:
+      SF_APP_CLIENT_ID: ${{ secrets.SF_APP_CLIENT_ID }}
+      SF_APP_PRIVATE_KEY: ${{ secrets.SF_APP_PRIVATE_KEY }}
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

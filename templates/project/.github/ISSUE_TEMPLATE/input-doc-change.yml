@@ -1,0 +1,37 @@
+name: Input Document change
+description: An Input Document in input-docs/ is wrong or missing something and needs to change.
+title: "Input Document change: "
+labels: ["sf:type:input-doc-change"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this when the fix belongs in an Input Document, not only in one PR Order. If only a PR Order is wrong, edit that PR Order instead.
+  - type: input
+    id: document
+    attributes:
+      label: Input Document
+      description: Which document, and which section.
+      placeholder: input-docs/requirements.md, scenario ID-4
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is wrong or missing
+    validations:
+      required: true
+  - type: textarea
+    id: proposed-change
+    attributes:
+      label: Proposed change
+      description: The new or corrected wording, or what it should say.
+    validations:
+      required: true
+  - type: textarea
+    id: pr-orders-affected
+    attributes:
+      label: PR Orders affected
+      description: The PR Orders (open or done) that rely on this section and may need to change, as "#N". Write "None" if none.
+    validations:
+      required: true
