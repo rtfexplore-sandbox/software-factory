@@ -15,7 +15,7 @@ Copy the whole folder into the root of the new repository. After that the projec
 | `.github/ISSUE_TEMPLATE/` | The PR Order and Input Document change forms |
 | `.github/pull_request_template.md` | The sections every PR fills in |
 | `.github/dependabot.yml` | Weekly updates for GitHub Actions. Add the project's own package ecosystem |
-| `.claude/settings.json` | Claude Code may not read `.env` files, merge PRs or push to `main` |
+| `.claude/settings.json` | Claude Code may not read `.env` files, merge PRs or push to `main`. Under `allow`, list the project's own tool commands the build agent may run, such as `"Bash(uv run *)"` or `"Bash(npm test *)"`; the factory itself allows only `scripts/*`, git and file tools |
 | `CLAUDE.md` | The rules every coding agent follows, and the project's Commands |
 | `.githooks/pre-commit`, `.gitleaks.toml` | Secret scan and `scripts/lint` before each commit |
 | `.devcontainer/` | The Codespace: Claude Code, Gitleaks and the factory's plugin. Change the image for the project's language |

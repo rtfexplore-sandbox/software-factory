@@ -40,6 +40,10 @@ def test_command_runs_the_skill_without_push_or_web():
     assert command[command.index("--json-schema") + 1] == '{"type": "object"}'
     allowed = command[command.index("--allowedTools") + 1].split(",")
     assert "Bash(git commit *)" in allowed
+    assert "Bash(scripts/*)" in allowed
+    # Language-specific commands come from the project, never the factory.
+    language_tools = ("Bash(uv", "Bash(python", "Bash(npm")
+    assert not any(tool.startswith(language_tools) for tool in allowed)
     assert not any("push" in tool or tool.startswith("Web") for tool in allowed)
     denied = command[command.index("--disallowedTools") + 1].split(",")
     assert "Bash(git push *)" in denied
