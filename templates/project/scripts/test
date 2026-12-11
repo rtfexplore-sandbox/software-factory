@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the project's tests. The factory's PR checks and the build skill call
-# it, so it must exit non-zero when a test fails.
+# it, so it must exit non-zero when a test fails. Pass its arguments on to the
+# test runner, so `scripts/test <one test>` runs just that test.
 # Placeholder: replace the lines below with the project's test command.
 set -euo pipefail
 

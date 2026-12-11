@@ -23,6 +23,11 @@ from pathlib import Path
 GITHUB_TOKEN_NAMES = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN")
 
 # dontAsk mode refuses anything not on this list instead of asking.
+# Nothing here depends on the project's language: the agent runs the
+# project's standard scripts (scripts/setup, scripts/test, scripts/lint).
+# A project adds its own tool commands, such as "Bash(uv run *)" or
+# "Bash(npm test *)", to permissions.allow in its .claude/settings.json,
+# which Claude Code reads too. The deny list below still wins over both.
 ALLOWED_TOOLS = [
     "Read",
     "Edit",
@@ -30,8 +35,8 @@ ALLOWED_TOOLS = [
     "Glob",
     "Grep",
     "TodoWrite",
-    "Bash(uv run *)",
-    "Bash(uv sync *)",
+    "Bash(scripts/*)",
+    "Bash(./scripts/*)",
     "Bash(git status *)",
     "Bash(git diff *)",
     "Bash(git log *)",

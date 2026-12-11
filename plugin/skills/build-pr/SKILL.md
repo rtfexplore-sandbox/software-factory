@@ -59,7 +59,7 @@ The slug is two to four lowercase words from the PR Order's title, joined with h
 
 For each scenario the PR Order covers (its ids point to `input-docs/requirements.md`), or each piece of behaviour in the sections it names, in order:
 
-1. Write the test first, following `input-docs/testing.md` (its levels, its test names such as `test_cap_1_...`, its rules for test data).
+1. Write the test first, following `input-docs/testing.md` (its levels, its rule for naming each test after its scenario id, its rules for test data).
 2. Run just that test and see it **fail** for the reason you expect. If it passes already, say so and don't add code for it.
 3. Write the smallest code that makes it pass. Run it again and see it pass.
 4. Commit with a short message that says what the test and code do. The pre-commit hook runs a secret scan and lint; fix what it reports and never skip it.
