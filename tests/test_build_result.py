@@ -281,3 +281,18 @@ def test_the_comment_says_needs_an_answer_and_failed_in_words():
         assert text.startswith(
             f"The build of #24 **{words}** (`other`): Something is missing."
         )
+
+
+def test_a_crash_says_what_claude_said():
+    meta = {**META, "exit_code": 1, "is_error": True, "error": "Invalid API key"}
+    decision = decide(**facts_of_run(meta=meta, result=None))
+    assert decision.reason == "agent_crashed"
+    assert "Invalid API key" in decision.detail
+    assert "success" not in decision.detail
+
+
+def test_a_bad_token_says_claude_did_not_start():
+    meta = {"exit_code": None, "timed_out": False, "error": "The secret is empty."}
+    decision = decide(**facts_of_run(meta=meta, result=None))
+    assert decision.reason == "agent_crashed"
+    assert decision.detail == "Claude Code did not start: The secret is empty."
