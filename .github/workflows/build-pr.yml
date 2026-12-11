@@ -6,8 +6,9 @@
 #
 #   check    as the App, a plain script (scripts/check_pr_order.py) checks the
 #            issue is open, is a PR Order, still has the ready label, and
-#            every issue it is "blocked by" is closed. If its only problem is
-#            open blockers, it moves the PR Order from ready to waiting and
+#            every issue it depends on (GitHub's "blocked by" link) is closed.
+#            If its only problem is open dependencies, it moves the PR Order
+#            from ready to waiting and
 #            says so on the issue; the cascade (start-next.yml) starts it
 #            later. Any other problem: it comments on the issue saying why.
 #            Either way nothing else runs.

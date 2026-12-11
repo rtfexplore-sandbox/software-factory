@@ -1,14 +1,15 @@
 """PR Order check: the first job of build-pr.yml, before any build starts.
 
 A build may start only if the issue is open, is a PR Order, still has the ready
-label, and every issue it is "blocked by" is closed. This is a plain script, not
-an agent, so the decision to start a build is always the same for the same issue.
+label, and every issue it depends on (GitHub's "blocked by" link) is closed.
+This is a plain script, not an agent, so the decision to start a build is
+always the same for the same issue.
 
 One of three outcomes, written to GITHUB_OUTPUT as `outcome`:
   go       the build starts.
-  wait     the PR Order is ready and its only problem is open blockers. Its
+  wait     the PR Order is ready and its only problem is open dependencies. Its
            status label changes from ready to waiting, and the cascade
-           (start_next.py) sets it ready again once every blocker is closed
+           (start_next.py) sets it ready again once every dependency is closed
            as done.
   refuse   anything else. The issue gets a comment saying why.
 
@@ -33,7 +34,7 @@ READY_LABEL = STATUS_PREFIX + "ready"
 WAITING_LABEL = STATUS_PREFIX + "waiting"
 
 
-def problems(issue: dict, blockers: list[dict]) -> list[str]:
+def problems(issue: dict, dependencies: list[dict]) -> list[str]:
     """Every reason the build can't start. An empty list means it can."""
     found = []
     labels = {label["name"] for label in issue["labels"]}
@@ -45,32 +46,32 @@ def problems(issue: dict, blockers: list[dict]) -> list[str]:
         )
     if READY_LABEL not in labels:
         found.append(f"`not_ready`: It doesn't have the `{READY_LABEL}` label.")
-    for blocker in blockers:
-        if blocker["state"] != "closed":
+    for dependency in dependencies:
+        if dependency["state"] != "closed":
             found.append(
-                f"`blocked_by_issue`: It is blocked by #{blocker['number']} "
-                f"({blocker['title']}), "
+                f"`open_dependency`: It depends on #{dependency['number']} "
+                f"({dependency['title']}), "
                 "which is still open."
             )
     return found
 
 
-def waiting_on(issue: dict, blockers: list[dict]) -> list[dict]:
-    """The open blockers, if they are the only reason the build can't start."""
-    open_blockers = [b for b in blockers if b["state"] != "closed"]
-    return [] if problems(issue, []) else open_blockers
+def waiting_on(issue: dict, dependencies: list[dict]) -> list[dict]:
+    """The open dependencies, if they are the only reason the build can't start."""
+    open_deps = [b for b in dependencies if b["state"] != "closed"]
+    return [] if problems(issue, []) else open_deps
 
 
-def names(blockers: list[dict]) -> str:
-    named = [f"#{b['number']} ({b['title']})" for b in blockers]
+def names(dependencies: list[dict]) -> str:
+    named = [f"#{b['number']} ({b['title']})" for b in dependencies]
     return named[0] if len(named) == 1 else ", ".join(named[:-1]) + " and " + named[-1]
 
 
-def waiting_message(number: int, blockers: list[dict]) -> str:
+def waiting_message(number: int, dependencies: list[dict]) -> str:
     """What the run says, on the summary page and the issue, when it waits."""
-    them = "it is" if len(blockers) == 1 else "they are"
+    them = "it is" if len(dependencies) == 1 else "they are"
     return (
-        f"PR Order #{number} is waiting for {names(blockers)}. "
+        f"PR Order #{number} is waiting for {names(dependencies)}. "
         f"It starts by itself when {them} closed as done. "
         "Nothing to do now."
     )
@@ -81,7 +82,7 @@ def message(number: int, found: list[str]) -> str:
     if not found:
         return (
             f"PR Order #{number} can be built: it is open, labelled ready, "
-            "and every issue blocking it is closed."
+            "and every issue it depends on is closed."
         )
     lines = [f"The build for #{number} did not start:", ""]
     lines += [f"- {problem}" for problem in found]
@@ -110,9 +111,9 @@ def main(argv: list[str]) -> int:
     issue = github(f"repos/{repo}/issues/{number}")
     # GitHub allows at most 50 "blocked by" links per issue, so one page is enough.
     blocked_by = f"repos/{repo}/issues/{number}/dependencies/blocked_by?per_page=100"
-    blockers = github(blocked_by)
-    found = problems(issue, blockers)
-    waiting = waiting_on(issue, blockers)
+    dependencies = github(blocked_by)
+    found = problems(issue, dependencies)
+    waiting = waiting_on(issue, dependencies)
     if waiting:
         set_status(repo, number, WAITING_LABEL)
         outcome, text = "wait", waiting_message(number, waiting)

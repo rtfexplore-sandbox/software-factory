@@ -7,7 +7,7 @@ Decision it returns.
 Outcomes, and the fields the agent returns with each:
   ready_for_pr   pr_title, pr_body, findings
   nothing_to_do  detail, findings   (the code already does what is asked)
-  blocked        reason, detail, findings   (the inputs must change)
+  needs_answer   reason, detail, findings   (the inputs must change)
   failed         reason, detail     (the run went wrong)
 
 A finding: document, scenario, gap (what the document leaves unsaid),
@@ -18,10 +18,10 @@ from dataclasses import dataclass, field
 
 from github_api import STATUS_PREFIX
 
-OUTCOMES = ("ready_for_pr", "nothing_to_do", "blocked", "failed")
+OUTCOMES = ("ready_for_pr", "nothing_to_do", "needs_answer", "failed")
 
 # Reason codes the agent may pick, with a one-sentence detail.
-AGENT_BLOCKED_REASONS = (
+AGENT_NEEDS_ANSWER_REASONS = (
     "documents_conflict",
     "requirement_missing",
     "pr_order_unclear",
@@ -47,7 +47,7 @@ FINDING_FIELDS = ("document", "scenario", "gap", "choice")
 REQUIRED_FIELDS = {
     "ready_for_pr": ("pr_title", "pr_body"),
     "nothing_to_do": ("detail",),
-    "blocked": ("reason", "detail"),
+    "needs_answer": ("reason", "detail"),
     "failed": ("reason", "detail"),
 }
 
@@ -58,7 +58,7 @@ BUILDING_LABEL = STATUS_PREFIX + "building"
 STATUS_LABELS = {
     "ready_for_pr": STATUS_PREFIX + "pr-open",
     "nothing_to_do": STATUS_PREFIX + "nothing-to-do",
-    "blocked": STATUS_PREFIX + "blocked",
+    "needs_answer": STATUS_PREFIX + "needs-answer",
     "failed": STATUS_PREFIX + "failed",
 }
 
@@ -100,8 +100,8 @@ def validate(result) -> str:
     for name in REQUIRED_FIELDS[outcome]:
         if not isinstance(result.get(name), str) or not result[name].strip():
             return f"{outcome} needs a non-empty {name}"
-    if outcome == "blocked" and result["reason"] not in AGENT_BLOCKED_REASONS:
-        return f"{result['reason']!r} is not a reason code for blocked"
+    if outcome == "needs_answer" and result["reason"] not in AGENT_NEEDS_ANSWER_REASONS:
+        return f"{result['reason']!r} is not a reason code for needs_answer"
     if outcome == "failed" and result["reason"] not in AGENT_FAILED_REASONS:
         return f"{result['reason']!r} is not a reason code for failed"
     findings = result.get("findings", [])
@@ -288,8 +288,9 @@ def comment(
     elif decision.outcome == "nothing_to_do":
         head = f"Nothing to build for #{issue_number}: {decision.detail}"
     else:
+        what = "needs an answer" if decision.outcome == "needs_answer" else "failed"
         head = (
-            f"The build of #{issue_number} is **{decision.outcome}**"
+            f"The build of #{issue_number} **{what}**"
             f" (`{decision.reason}`): {decision.detail}"
         )
     parts = [head]
@@ -302,7 +303,7 @@ def comment(
             "The agent's findings (no issue opened, because the run failed):\n\n"
             + findings_table(decision.findings)
         )
-    if decision.outcome in ("blocked", "failed", "nothing_to_do"):
+    if decision.outcome in ("needs_answer", "failed", "nothing_to_do"):
         parts.append(
             "Next: " + NEXT_STEP.get(decision.reason, NEXT_STEP[decision.outcome])
         )
@@ -312,8 +313,9 @@ def comment(
 
 NEXT_STEP = {
     "nothing_to_do": "if you agree, close this PR Order as completed.",
-    "blocked": "change what is missing (the PR Order or an Input Document), "
-    "then set the PR Order ready again.",
+    "needs_answer": "read the agent's question above, answer it by changing "
+    "what is missing (the PR Order or an Input Document), then set the PR "
+    "Order ready again.",
     "failed": "look at the run log, then set the PR Order ready again.",
     "branch_exists": "review the earlier PR. If you don't want it, close it "
     "(no need to delete its branch) and set the PR Order ready again.",

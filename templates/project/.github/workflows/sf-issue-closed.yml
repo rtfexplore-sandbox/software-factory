@@ -7,11 +7,11 @@
 #   start-next    for any issue closed as done (a PR Order whose PR merged, or
 #                 an Input Document change): calls start-next.yml, the
 #                 cascade. PR Orders that were waiting on this issue, and have
-#                 no other open blocker, are set ready, so they build. Drafts
+#                 no other open dependency, are set ready, so they build. Drafts
 #                 are never started: leaving one at draft makes the chain
-#                 stop there. A gate (a plain issue PR Orders are blocked
-#                 by, such as "Start milestone 2") gets a comment when its own
-#                 blockers are done: closing it as completed is the person's
+#                 stop there. A gate (a plain issue PR Orders depend on,
+#                 such as "Start milestone 2") gets a comment when its own
+#                 dependencies are done: closing it as completed is the person's
 #                 go. An issue closed as not planned starts nothing.
 
 name: SF issue closed

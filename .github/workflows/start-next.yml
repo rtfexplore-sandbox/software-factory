@@ -4,13 +4,13 @@
 # A project calls this from its own "SF issue closed" workflow when an issue
 # closes with the reason "completed" (as when a merged PR closes its PR Order,
 # or an Input Document change). As the App, scripts/start_next.py looks at
-# every issue the closed one was blocking:
-#   waiting, no open blocker left  -> comment, then swap waiting for ready.
+# every issue that depends on the closed one:
+#   waiting, no open dependency    -> comment, then swap waiting for ready.
 #                                     The ready label is the go-button, so
 #                                     the project's "SF build PR" runs.
-#   draft, no open blocker left    -> comment only. A draft is a waypoint:
+#   draft, no open dependency      -> comment only. A draft is a waypoint:
 #                                     the chain stops there for a person.
-#   gate, no open blocker left     -> comment only: the person's turn. A gate
+#   gate, no open dependency       -> comment only: the person's turn. A gate
 #                                     is a plain issue (no sf:type: label),
 #                                     such as "Start milestone 2"; closing it
 #                                     as completed lets its PR Orders go on.

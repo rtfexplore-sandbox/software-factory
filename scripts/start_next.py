@@ -1,22 +1,21 @@
 """The cascade: when an issue is closed as done, start the PR Orders waiting on it.
 
-A PR Order that was set ready while still blocked is moved to waiting by the
-go-button check (check_pr_order.py). When one of its blockers is closed as done
-(state reason "completed", as when a merged PR closes its PR Order), this
-script looks at every issue the closed one was blocking:
+A PR Order that was set ready while a dependency was open is moved to waiting
+by the go-button check (check_pr_order.py). When one of its dependencies is
+closed as done (state reason "completed", as when a merged PR closes its PR
+Order), this script looks at every issue that depends on the closed one:
 
-  waiting, and no open blocker left   -> comment, then set ready. Adding the
-                                         ready label is the go-button, so the
-                                         build starts.
-  draft, and no open blocker left     -> comment only. A draft is never
-                                         started: it is the person's waypoint.
-  a gate, and no open blocker left    -> comment only, telling the person it
-                                         is their turn. A gate is a plain issue
-                                         (no sf:type: label), such as "Start
-                                         milestone 2", that PR Orders are
-                                         blocked by; closing it as completed
-                                         lets them go on.
-  anything else                       -> left alone.
+  waiting, no open dependency left  -> comment, then set ready. Adding the
+                                       ready label is the go-button, so the
+                                       build starts.
+  draft, no open dependency left    -> comment only. A draft is never
+                                       started: it is the person's waypoint.
+  gate, no open dependency left     -> comment only, telling the person it is
+                                       their turn. A gate is a plain issue (no
+                                       sf:type: label), such as "Start
+                                       milestone 2", that PR Orders depend on;
+                                       closing it as completed lets them go on.
+  anything else                     -> left alone.
 
 An issue closed as not planned starts nothing. This is a plain script, not an
 agent, so the same closed issue always starts the same PR Orders.
@@ -39,27 +38,27 @@ DRAFT_LABEL = STATUS_PREFIX + "draft"
 
 
 def plan(closed: dict, dependents: list[tuple[dict, list[dict]]]) -> list[tuple]:
-    """What to do for each issue the closed one was blocking.
+    """What to do for each issue that depends on the closed one.
 
-    dependents: each blocked issue with every issue that blocks it.
+    dependents: each dependent issue with every issue it depends on.
     Returns (action, issue number, comment) with action "start" or "note".
     """
     if closed.get("state_reason") != "completed":
         return []
     done = f"#{closed['number']} ({closed['title']}) is done"
     actions = []
-    for issue, blockers in dependents:
+    for issue, dependencies in dependents:
         labels = {label["name"] for label in issue["labels"]}
         if issue["state"] != "open":
             continue
-        if any(b["state"] != "closed" for b in blockers):
+        if any(b["state"] != "closed" for b in dependencies):
             continue
         if not any(name.startswith(TYPE_PREFIX) for name in labels):
             actions.append(
                 (
                     "note",
                     issue["number"],
-                    f"{done}, and nothing blocks this issue now. "
+                    f"{done}, and everything this issue depends on is done now. "
                     "Close it as completed when you are ready to go on: "
                     "that starts the PR Orders waiting on it.",
                 )
@@ -76,7 +75,7 @@ def plan(closed: dict, dependents: list[tuple[dict, list[dict]]]) -> list[tuple]
                 (
                     "note",
                     issue["number"],
-                    f"{done}, and nothing blocks this PR Order now. "
+                    f"{done}, and everything this PR Order depends on is done now. "
                     "It is a draft, so the chain stops here: add the "
                     f"`{READY_LABEL}` label when you want it built.",
                 )
@@ -92,7 +91,7 @@ def main(argv: list[str]) -> int:
     repo, number = os.environ["GITHUB_REPOSITORY"], int(argv[0])
     closed = gh_api("GET", f"repos/{repo}/issues/{number}")
     # GitHub allows at most 50 "blocked by" links per issue, so one page is enough.
-    blocking = gh_api(
+    dependents_found = gh_api(
         "GET", f"repos/{repo}/issues/{number}/dependencies/blocking?per_page=100"
     )
     dependents = [
@@ -104,7 +103,7 @@ def main(argv: list[str]) -> int:
                 "/dependencies/blocked_by?per_page=100",
             ),
         )
-        for issue in blocking
+        for issue in dependents_found
     ]
     actions = plan(closed, dependents)
     for action, issue, body in actions:
@@ -113,7 +112,7 @@ def main(argv: list[str]) -> int:
             set_status(repo, issue, READY_LABEL)
             print(f"Started #{issue}.")
         else:
-            print(f"Told #{issue} that nothing blocks it now.")
+            print(f"Told #{issue} that its dependencies are done.")
     if not actions:
         print(f"#{number} closed; no PR Order to start.")
     return 0
