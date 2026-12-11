@@ -1,0 +1,189 @@
+#!/usr/bin/env bash
+# sf-check: checks, without changing anything, that a repository is ready to
+# run the Software Factory.
+#
+#   install/sf-check --repo OWNER/NAME
+#
+# Each line starts with "ok", "MISSING" (with what to do) or "?" (can't tell
+# from your gh sign-in). Exits 1 if anything is MISSING.
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+factory="$(dirname "$here")"
+project="$factory/templates/project"
+rulesets="$factory/templates/rulesets"
+setup_branch="sf-setup"
+secrets=(SF_APP_CLIENT_ID SF_APP_PRIVATE_KEY CLAUDE_CODE_OAUTH_TOKEN)
+
+usage() { say "Usage: install/sf-check --repo OWNER/NAME"; }
+say() { printf '%s\n' "$*"; }
+
+repo=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --repo)
+      [ $# -ge 2 ] || { usage; exit 2; }
+      repo="$2"
+      shift 2
+      ;;
+    --help)
+      usage
+      exit 0
+      ;;
+    *)
+      say "Unknown option: $1"
+      usage
+      exit 2
+      ;;
+  esac
+done
+[ -n "$repo" ] || { usage; exit 2; }
+owner="${repo%%/*}"
+
+missing_count=0
+ok() { printf '  ok       %s\n' "$*"; }
+missing() {
+  printf '  MISSING  %s\n' "$1"
+  printf '           -> %s\n' "$2"
+  missing_count=$((missing_count + 1))
+}
+unknown() { printf '  ?        %s\n' "$*"; }
+
+say "Checking $repo"
+gh api "repos/$repo" --silent 2>/dev/null || {
+  say "Can't find $repo, or your gh sign-in can't see it."
+  exit 1
+}
+branch="$(gh api "repos/$repo" --jq '.default_branch')"
+visibility="$(gh api "repos/$repo" --jq '.visibility')"
+
+# Factory files on the default branch.
+commit="$(gh api "repos/$repo/git/ref/heads/$branch" --jq '.object.sha' 2>/dev/null || true)"
+present=""
+if [ -n "$commit" ]; then
+  tree="$(gh api "repos/$repo/git/commits/$commit" --jq '.tree.sha')"
+  present="$(gh api "repos/$repo/git/trees/$tree?recursive=1" \
+    --jq '.tree[] | select(.type == "blob") | .path')"
+fi
+absent=()
+total=0
+while IFS= read -r file; do
+  path="${file#"$project"/}"
+  total=$((total + 1))
+  grep -Fxq -- "$path" <<<"$present" || absent+=("$path")
+done < <(find "$project" -type f | LC_ALL=C sort)
+if [ ${#absent[@]} -eq 0 ]; then
+  ok "factory files: all $total on $branch"
+else
+  setup_pr="$(gh api "repos/$repo/pulls?head=$owner:$setup_branch&state=open" \
+    --jq '.[0].html_url // empty' 2>/dev/null || true)"
+  if [ -n "$setup_pr" ]; then
+    missing "factory files: ${#absent[@]} of $total not on $branch yet" \
+      "Merge the setup PR: $setup_pr"
+  else
+    missing "factory files: ${#absent[@]} of $total not on $branch (first: ${absent[0]})" \
+      "Run: install/sf-install --repo $repo"
+  fi
+fi
+
+# Labels.
+labels="$(gh api "repos/$repo/labels?per_page=100" --paginate --jq '.[].name')"
+absent=()
+while IFS= read -r name; do
+  grep -Fxq -- "$name" <<<"$labels" || absent+=("$name")
+done < <(sed -n 's/^[[:space:]]*- name:[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' \
+  "$project/.github/sf-labels.yml")
+if [ ${#absent[@]} -eq 0 ]; then
+  ok "labels: all the factory's labels are there"
+else
+  missing "labels: ${absent[*]}" "Run: install/sf-install --repo $repo"
+fi
+
+# Rulesets.
+active="$(gh api "repos/$repo/rulesets?includes_parents=false" \
+  --jq '.[] | select(.enforcement == "active") | .name')"
+for file in "$rulesets"/*.json; do
+  name="$(basename "$file" .json)"
+  if grep -Fxq -- "$name" <<<"$active"; then
+    ok "ruleset: $name"
+  else
+    missing "ruleset: $name is not there, or not active" \
+      "Run: install/sf-install --repo $repo (or import templates/rulesets/$name.json in Settings > Rules > Rulesets)"
+  fi
+done
+
+# Secrets, by name only: GitHub never shows their values.
+if names="$(gh api "repos/$repo/actions/secrets" --jq '.secrets[].name' 2>/dev/null)"; then
+  names="$names
+$(gh api "repos/$repo/actions/organization-secrets" --jq '.secrets[].name' 2>/dev/null || true)"
+  for secret in "${secrets[@]}"; do
+    if grep -Fxq -- "$secret" <<<"$names"; then
+      ok "secret: $secret"
+    else
+      missing "secret: $secret" \
+        "Add it in Settings > Secrets and variables > Actions (install/README.md, step 3)"
+    fi
+  done
+else
+  unknown "secrets: your gh sign-in can't read the list of secret names (an admin's can)"
+fi
+
+# The GitHub App. GitHub may not show a gh sign-in which Apps are installed.
+if installations="$(gh api "user/installations" \
+  --jq '.installations[] | "\(.id) \(.app_slug)"' 2>/dev/null)"; then
+  apps=()
+  while read -r id slug; do
+    [ -n "$id" ] || continue
+    if gh api "user/installations/$id/repositories?per_page=100" --paginate \
+      --jq '.repositories[].full_name' 2>/dev/null | grep -Fxq -- "$repo"; then
+      apps+=("$slug")
+    fi
+  done <<<"$installations"
+  if [ ${#apps[@]} -gt 0 ]; then
+    ok "GitHub App installed on $repo: ${apps[*]}"
+  else
+    missing "GitHub App: none installed on $repo" \
+      "Install your App on this repository (install/README.md, step 2)"
+  fi
+else
+  unknown "GitHub App: your gh sign-in can't see which Apps are installed. The first build will show it: the App comments on the PR Order."
+fi
+
+# Free security settings (public repositories).
+if [ "$visibility" = "public" ]; then
+  status() { gh api "repos/$repo" --jq "$1" 2>/dev/null || true; }
+  setting() {
+    if [ "$2" = "yes" ]; then ok "$1"; else
+      missing "$1 is off" "Run: install/sf-install --repo $repo (or turn it on in Settings > Advanced Security)"
+    fi
+  }
+  yes_if() { [ "$1" = "$2" ] && echo yes || echo no; }
+
+  setting "Private vulnerability reporting" \
+    "$(yes_if "$(gh api "repos/$repo/private-vulnerability-reporting" --jq '.enabled' 2>/dev/null || true)" true)"
+  # This one answers 204 when on and 404 when off.
+  if answer="$(gh api "repos/$repo/vulnerability-alerts" --silent 2>&1)"; then
+    setting "Dependabot alerts" yes
+  elif grep -q "HTTP 404" <<<"$answer"; then
+    setting "Dependabot alerts" no
+  else
+    unknown "Dependabot alerts: GitHub didn't answer ($answer)"
+  fi
+  setting "Dependabot security updates" \
+    "$(yes_if "$(gh api "repos/$repo/automated-security-fixes" --jq '.enabled' 2>/dev/null || true)" true)"
+  setting "Secret scanning" "$(yes_if "$(status '.security_and_analysis.secret_scanning.status')" enabled)"
+  setting "Push protection" \
+    "$(yes_if "$(status '.security_and_analysis.secret_scanning_push_protection.status')" enabled)"
+  setting "CodeQL default setup" \
+    "$(yes_if "$(gh api "repos/$repo/code-scanning/default-setup" --jq '.state' 2>/dev/null || true)" configured)"
+else
+  say "  -        security settings: skipped, $repo is $visibility (they are free only on public repositories)"
+fi
+
+say ""
+if [ "$missing_count" -eq 0 ]; then
+  say "All in place."
+  exit 0
+fi
+say "$missing_count to fix: see the MISSING lines above."
+exit 1

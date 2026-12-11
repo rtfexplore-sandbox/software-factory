@@ -23,11 +23,13 @@ Copy the whole folder into the root of the new repository. After that the projec
 | `input-docs/` | Blank Input Documents to fill in before the first PR Order |
 | `SECURITY.md` | How to report a security problem privately |
 
+`install/sf-install` copies them in as a setup PR, adding only the files a repository doesn't have yet. See `install/README.md`.
+
 ## `rulesets/`: settings applied once, by setup
 
 Each file is a GitHub ruleset, in the format that Settings → Rules → Rulesets → "Import a ruleset" and the rulesets API take.
 
-- `sf-protect-main.json`: changes reach `main` only through a squash-merged PR with one approval and the required checks green (`sf / tests`, `sf / lint`, `sf / secret-scan` and `sf / dependency-review`, from the factory's `pr-checks.yml`). Its bypass list is empty.
-- `sf-agent-branches.json`: every branch except `cc/…`, `claude/…` and `dependabot/…` is locked, so the factory's App can write only to `cc/` branches. The repository's admins bypass it, so the human can still merge. (The admin role's id, 5, is to be confirmed when the first project is set up.)
+- `sf-protect-main.json`: changes reach `main` only through a squash-merged PR with one approval and the required checks green (`sf / tests`, `sf / lint`, `sf / secret-scan` and `sf / dependency-review`, from the factory's `pr-checks.yml`). The repository's admins bypass it for pull requests only, so someone working alone can merge their own PR.
+- `sf-agent-branches.json`: every branch except `cc/…`, `claude/…` and `dependabot/…` is locked, so the factory's App can write only to `cc/` branches. The repository's admins bypass it, so the human can still merge. (The admin role's id, 5, is from community sources, not GitHub's docs: the first install confirms it.)
 
 Still by hand on purpose: adding the secrets, and writing the project's own Input Documents.
