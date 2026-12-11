@@ -28,7 +28,7 @@ The factory's automation acts as a GitHub App that you own, so its pull requests
 2. Change the name if you like (it must be unique on GitHub). Check that the page shows these repository permissions: **Contents**, **Issues** and **Pull requests**, each **Read and write**. **Webhook** is not ticked.
 3. Click **Create GitHub App**.
 4. On the App's page, copy the **Client ID**. You need it in step 3.
-5. Scroll to **Private keys** and click **Generate a private key**. A `.pem` file downloads. Keep it until step 3, then delete it.
+5. In the left menu, open **Credentials** and click **Generate a private key**. A `.pem` file downloads. Keep it until step 3, then delete it.
 6. In the left menu, click **Install App**, then **Install**. Choose **Only select repositories**, pick your new repository, and click **Install**.
 
 ## 3. Add the three secrets
