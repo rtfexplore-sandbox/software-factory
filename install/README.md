@@ -91,6 +91,8 @@ You can run it again at any time. Anything already in place is left as it is.
 
 ## 5. Merge the setup pull request
 
+If the script said "no setup PR is needed" (the files were already there), skip this step.
+
 1. Open the pull request the script printed. Wait for its checks to go green (about a minute).
 2. Click **Merge pull request**. GitHub asks for an approval first, and you can't approve your own pull request. Tick the box to merge without waiting for the requirements (you can, as the repository's admin), then confirm.
 

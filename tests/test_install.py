@@ -494,3 +494,21 @@ def test_check_says_plainly_when_it_cannot_read_the_secrets(fake):
     result = gh.run(CHECK, "--repo", REPO)
     assert result.returncode == 0, result.stdout
     assert "can't read the list of secret names" in result.stdout
+
+
+def test_a_complete_repo_is_told_no_setup_pr_and_what_to_do_next(fake):
+    gh = fake(installed_repo())
+    result = gh.run(INSTALL, "--repo", REPO)
+    assert result.returncode == 0, result.stderr
+    assert "no setup PR is needed" in result.stdout
+    assert "set the first PR Order to ready" in result.stdout
+    assert "Fix anything marked MISSING" not in result.stdout
+
+
+def test_missing_things_without_a_setup_pr_are_pointed_at(fake):
+    state = installed_repo()
+    state["routes"][f"GET repos/{REPO}/actions/secrets"] = ok({"secrets": []})
+    gh = fake(state)
+    result = gh.run(INSTALL, "--repo", REPO)
+    assert result.returncode == 0, result.stderr
+    assert "Fix anything marked MISSING" in result.stdout

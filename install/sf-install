@@ -151,7 +151,7 @@ setup_pr="$(gh api "repos/$repo/pulls?head=$owner:$setup_branch&state=open" \
   --jq '.[0].html_url // empty')"
 
 if [ ${#missing[@]} -eq 0 ]; then
-  say "  already there: every factory file is on $branch"
+  say "  already there: every factory file is on $branch, so no setup PR is needed"
 elif [ -n "$setup_pr" ]; then
   say "  already open: the setup PR, $setup_pr"
 else
@@ -260,12 +260,17 @@ fi
 # ---- 5. Check ----------------------------------------------------------------
 
 step "5. Checking everything (install/sf-check)"
-"$here/sf-check" --repo "$repo" || true
+check_passed="no"
+"$here/sf-check" --repo "$repo" && check_passed="yes"
 
 step "Next:"
 if [ -n "$setup_pr" ]; then
   say "  Merge the setup PR: $setup_pr"
   say "  Then run: install/sf-check --repo $repo"
+elif [ "$check_passed" = "yes" ]; then
+  say "  Nothing left to set up, and no setup PR to merge."
+  say "  Write your Input Documents and PR Orders, then set the first PR Order to ready"
+  say "  (install/README.md, \"What's next\")."
 else
   say "  Fix anything marked MISSING above, then run: install/sf-check --repo $repo"
 fi
