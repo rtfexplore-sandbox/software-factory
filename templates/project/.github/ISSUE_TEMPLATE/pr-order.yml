@@ -8,7 +8,7 @@ body:
       value: |
         A PR Order commissions exactly one pull request. Write it so a business reader can see what work is being ordered.
         The exact behaviour lives in the Input Documents; how to build it is the builder's job. So name no files, functions or variables here.
-        If this order must wait for another issue, use GitHub's "blocked by" link, never words in this form.
+        If this order depends on another issue, use GitHub's "blocked by" link, never words in this form.
   - type: textarea
     id: commissioned
     attributes:
@@ -36,6 +36,6 @@ body:
     id: notes
     attributes:
       label: Notes
-      description: Anything else the builder or reviewer should know. Not for ordering between orders (use "blocked by") and not for design choices (those go in the Input Documents).
+      description: Anything else the builder or reviewer should know. Not for dependencies between orders (use GitHub's "blocked by" link) and not for design choices (those go in the Input Documents).
     validations:
       required: false

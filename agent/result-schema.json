@@ -5,7 +5,7 @@
   "properties": {
     "outcome": {
       "type": "string",
-      "enum": ["ready_for_pr", "nothing_to_do", "blocked", "failed"]
+      "enum": ["ready_for_pr", "nothing_to_do", "needs_answer", "failed"]
     },
     "reason": {
       "type": "string",

@@ -6,7 +6,10 @@
 # is being built), passing the secrets by name (SF_APP_CLIENT_ID,
 # SF_APP_PRIVATE_KEY, CLAUDE_CODE_OAUTH_TOKEN), never `secrets: inherit`.
 # The factory's first job checks the issue is open, is a PR Order, still has
-# the ready label and isn't blocked, and says on the issue if it can't start.
+# the ready label and has no open dependency, and says on the issue if it
+# can't start. A ready PR Order with an open dependency moves to waiting
+# instead; the cascade (sf-issue-closed.yml) sets it ready again once its
+# dependencies are done.
 #
 # Only people with Triage access or more can add labels, so only they can
 # start a build. Workflows always run from main, so a branch can't change this.

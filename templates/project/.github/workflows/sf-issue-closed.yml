@@ -1,0 +1,48 @@
+# When an issue closes: tidy its label, and start what was waiting on it.
+#
+#   clear-status  for a PR Order: calls clear-status.yml in software-factory,
+#                 which removes every sf:pr-order:status:* label as the
+#                 factory's App. A closed PR Order carries no status label:
+#                 complete and cancelled are both shown by it being closed.
+#   start-next    for any issue closed as done (a PR Order whose PR merged, or
+#                 an Input Document change): calls start-next.yml, the
+#                 cascade. PR Orders that were waiting on this issue, and have
+#                 no other open dependency, are set ready, so they build. Drafts
+#                 are never started: leaving one at draft makes the chain
+#                 stop there. A gate (a plain issue PR Orders depend on,
+#                 such as "Start milestone 2") gets a comment when its own
+#                 dependencies are done: closing it as completed is the person's
+#                 go. An issue closed as not planned starts nothing.
+
+name: SF issue closed
+
+# The title each run gets in the Actions list, for example "#31: closed".
+run-name: "#${{ github.event.issue.number }}: closed"
+
+on:
+  issues:
+    types: [closed]
+
+# Nothing by default. The factory's workflows use the App's token.
+permissions: {}
+
+jobs:
+  clear-status:
+    if: contains(github.event.issue.labels.*.name, 'sf:type:pr-order')
+    uses: rtfexplore-sandbox/software-factory/.github/workflows/clear-status.yml@main
+    permissions: {}
+    with:
+      issue-number: ${{ github.event.issue.number }}
+    secrets:
+      SF_APP_CLIENT_ID: ${{ secrets.SF_APP_CLIENT_ID }}
+      SF_APP_PRIVATE_KEY: ${{ secrets.SF_APP_PRIVATE_KEY }}
+
+  start-next:
+    if: github.event.issue.state_reason == 'completed'
+    uses: rtfexplore-sandbox/software-factory/.github/workflows/start-next.yml@main
+    permissions: {}
+    with:
+      issue-number: ${{ github.event.issue.number }}
+    secrets:
+      SF_APP_CLIENT_ID: ${{ secrets.SF_APP_CLIENT_ID }}
+      SF_APP_PRIVATE_KEY: ${{ secrets.SF_APP_PRIVATE_KEY }}

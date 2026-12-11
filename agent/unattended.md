@@ -4,14 +4,14 @@ Nobody can answer a question during this run. Follow the /sf:build-pr skill, wit
 - Step 1: there is no GitHub access, so don't run gh. The PR Order (title, state,
   labels, body, and the comments from people with write access) is in
   {pr_order_path}. The workflow has already checked that it is open, labelled
-  ready and not blocked.
+  ready and has no open dependency.
 - Step 4: you are already on an up-to-date main. Don't pull; just create the branch.
 - Never push, and never try to reach GitHub or the internet.
 - Never change anything in input-docs/. If a build would need an Input Document
-  to change, end the run blocked instead.
+  to change, end the run with needs_answer instead.
 - When the Input Documents don't settle a detail and a sensible choice exists, make
   it, finish the build, and list it in findings: document, scenario, gap (what the
-  document leaves unsaid) and choice (what you did). Findings don't block.
+  document leaves unsaid) and choice (what you did). Findings don't stop the build.
 
 End the run with exactly one of these structured results. Leave out fields not
 listed for the outcome.
@@ -21,7 +21,7 @@ listed for the outcome.
   (an empty list if there are none).
 - nothing_to_do: the code already does everything the PR Order asks, so you made
   no commits. Give detail (one sentence: how you know) and findings.
-- blocked: wherever the skill says to stop and ask, don't ask: the inputs must
+- needs_answer: wherever the skill says to stop and ask, don't ask: the inputs must
   change before a build can work. Make no commits. Give reason, detail (one or two
   sentences: what is missing, and whether it is local to this PR Order or an Input
   Document) and findings. Reasons:

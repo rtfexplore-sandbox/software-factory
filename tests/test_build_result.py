@@ -3,9 +3,10 @@ from pathlib import Path
 
 import pytest
 from build_result import (
-    AGENT_BLOCKED_REASONS,
     AGENT_FAILED_REASONS,
+    AGENT_NEEDS_ANSWER_REASONS,
     OUTCOMES,
+    Decision,
     comment,
     decide,
     factory_branch,
@@ -54,7 +55,7 @@ def test_branch_name_comes_from_the_issue_number():
 def test_schema_matches_the_codes_the_script_accepts():
     props = SCHEMA["properties"]
     assert tuple(props["outcome"]["enum"]) == OUTCOMES
-    assert set(props["reason"]["enum"]) == set(AGENT_BLOCKED_REASONS) | set(
+    assert set(props["reason"]["enum"]) == set(AGENT_NEEDS_ANSWER_REASONS) | set(
         AGENT_FAILED_REASONS
     )
     assert props["findings"]["items"]["required"] == [
@@ -75,7 +76,7 @@ def test_schema_matches_the_codes_the_script_accepts():
             "findings": [],
         },
         {
-            "outcome": "blocked",
+            "outcome": "needs_answer",
             "reason": "requirement_missing",
             "detail": "CAP-9 is not in requirements.md.",
             "findings": [FINDING],
@@ -99,17 +100,22 @@ def test_valid_results(result):
         ({**READY, "pr_title": " "}, "needs a non-empty pr_title"),
         ({k: v for k, v in READY.items() if k != "findings"}, "needs a findings list"),
         (
-            {"outcome": "blocked", "reason": "tired", "detail": "x", "findings": []},
-            "not a reason code for blocked",
+            {
+                "outcome": "needs_answer",
+                "reason": "tired",
+                "detail": "x",
+                "findings": [],
+            },
+            "not a reason code for needs_answer",
         ),
         (
             {
-                "outcome": "blocked",
+                "outcome": "needs_answer",
                 "reason": "no_commits",
                 "detail": "x",
                 "findings": [],
             },
-            "not a reason code for blocked",
+            "not a reason code for needs_answer",
         ),
         (
             {"outcome": "failed", "reason": "pr_order_unclear", "detail": "x"},
@@ -207,21 +213,21 @@ def test_input_docs_detail_names_the_files():
     assert "input-docs/testing.md" in decision.detail
 
 
-def test_blocked_keeps_the_agents_reason_and_discards_commits():
+def test_needs_answer_keeps_the_agents_reason_and_discards_commits():
     result = {
-        "outcome": "blocked",
+        "outcome": "needs_answer",
         "reason": "documents_conflict",
         "detail": "CAP-1 and CAP-2 disagree about the trailing newline.",
         "findings": [FINDING],
     }
     decision = decide(**facts_of_run(result=result, commit_count=2))
     assert (decision.outcome, decision.reason, decision.push) == (
-        "blocked",
+        "needs_answer",
         "documents_conflict",
         False,
     )
     assert decision.findings == [FINDING]
-    assert decision.label == "sf:pr-order:status:blocked"
+    assert decision.label == "sf:pr-order:status:needs-answer"
 
 
 def test_nothing_to_do_without_commits():
@@ -266,3 +272,12 @@ def test_comment_for_a_pr():
     assert text.startswith("Built #24: opened PR #30 for review.")
     assert "#31" in text
     assert "Next:" not in text
+
+
+def test_the_comment_says_needs_an_answer_and_failed_in_words():
+    for outcome, words in (("needs_answer", "needs an answer"), ("failed", "failed")):
+        decision = Decision(outcome, "other", "Something is missing.")
+        text = comment(decision, 24, {}, None, None, commits_discarded=False)
+        assert text.startswith(
+            f"The build of #24 **{words}** (`other`): Something is missing."
+        )

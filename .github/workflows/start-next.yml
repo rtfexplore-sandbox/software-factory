@@ -1,0 +1,65 @@
+# Start next: the cascade. When an issue is closed as done, start the PR
+# Orders that were waiting on it.
+#
+# A project calls this from its own "SF issue closed" workflow when an issue
+# closes with the reason "completed" (as when a merged PR closes its PR Order,
+# or an Input Document change). As the App, scripts/start_next.py looks at
+# every issue that depends on the closed one:
+#   waiting, no open dependency    -> comment, then swap waiting for ready.
+#                                     The ready label is the go-button, so
+#                                     the project's "SF build PR" runs.
+#   draft, no open dependency      -> comment only. A draft is a waypoint:
+#                                     the chain stops there for a person.
+#   gate, no open dependency       -> comment only: the person's turn. A gate
+#                                     is a plain issue (no sf:type: label),
+#                                     such as "Start milestone 2"; closing it
+#                                     as completed lets its PR Orders go on.
+# Anything else is left alone.
+
+name: Start next
+
+on:
+  workflow_call:
+    inputs:
+      issue-number:
+        description: The closed issue's number in the calling repo.
+        required: true
+        type: number
+    secrets:
+      SF_APP_CLIENT_ID:
+        required: true
+      SF_APP_PRIVATE_KEY:
+        required: true
+
+# Nothing from the built-in token. The App token does the GitHub work.
+permissions: {}
+
+jobs:
+  start-next:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the factory's scripts (same commit as this workflow)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: factory
+          persist-credentials: false
+
+      # The App's labels trigger workflows (the built-in token's would not),
+      # which is what lets the chain carry on.
+      - name: Make the App's token (issues only)
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.SF_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SF_APP_PRIVATE_KEY }}
+          permission-issues: write
+
+      - name: Start the PR Orders that were waiting on this issue
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          ISSUE_NUMBER: ${{ inputs.issue-number }}
+        run: |
+          python3 "$GITHUB_WORKSPACE/factory/scripts/start_next.py" "$ISSUE_NUMBER" \
+            | tee --append "$GITHUB_STEP_SUMMARY"

@@ -9,7 +9,7 @@ Copy the whole folder into the root of the new repository. After that the projec
 | File | What it is for |
 |---|---|
 | `.github/workflows/sf-build-pr.yml` | The go button: the ready label calls the factory's `build-pr.yml` |
-| `.github/workflows/sf-pr-order-closed.yml` | Takes the status label off a PR Order when it closes |
+| `.github/workflows/sf-issue-closed.yml` | When an issue closes: takes a PR Order's status label off, and starts the PR Orders that were waiting on it (the cascade) |
 | `.github/workflows/sf-pr-checks.yml` | The PR checks: calls the factory's `pr-checks.yml`, which runs `scripts/test`, `scripts/lint`, a secret scan and a dependency review |
 | `.github/sf-labels.yml` | The factory's labels, created by setup |
 | `.github/ISSUE_TEMPLATE/` | The PR Order and Input Document change forms |
