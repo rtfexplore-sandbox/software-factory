@@ -1,0 +1,271 @@
+#!/usr/bin/env bash
+# sf-install: sets up a GitHub repository to run the Software Factory.
+#
+# Run it under your own gh sign-in, as an admin of the repository:
+#   install/sf-install --repo OWNER/NAME [--bypass-team TEAM]
+#
+# It needs only bash and the GitHub CLI (gh). It never reads or writes a secret.
+# It is safe to run again: anything already in place is left as it is.
+#
+# What it does, in order:
+#   1. Creates the factory's labels (templates/project/.github/sf-labels.yml).
+#   2. Opens a setup PR, branch sf-setup, adding every file from
+#      templates/project/ that the repository doesn't have yet.
+#   3. Imports the two rulesets in templates/rulesets/.
+#   4. Turns on the free security settings (public repositories only).
+#   5. Runs install/sf-check, the read-only check.
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+factory="$(dirname "$here")"
+project="$factory/templates/project"
+rulesets="$factory/templates/rulesets"
+setup_branch="sf-setup"
+
+usage() {
+  cat <<'EOF'
+Usage: install/sf-install --repo OWNER/NAME [--bypass-team TEAM]
+
+  --repo OWNER/NAME   the repository to set up (you must be an admin of it)
+  --bypass-team TEAM  optional: also let this team (its slug) merge without
+                      a second person's approval. Organization repos only.
+EOF
+}
+
+say() { printf '%s\n' "$*"; }
+step() { printf '\n%s\n' "$*"; }
+stop() {
+  printf '\nStopped: %s\n' "$*" >&2
+  exit 1
+}
+
+repo=""
+team=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --repo)
+      [ $# -ge 2 ] || { usage; exit 2; }
+      repo="$2"
+      shift 2
+      ;;
+    --bypass-team)
+      [ $# -ge 2 ] || { usage; exit 2; }
+      team="$2"
+      shift 2
+      ;;
+    --help)
+      usage
+      exit 0
+      ;;
+    *)
+      say "Unknown option: $1"
+      usage
+      exit 2
+      ;;
+  esac
+done
+[ -n "$repo" ] || { usage; exit 2; }
+owner="${repo%%/*}"
+
+# ---- Before changing anything ------------------------------------------------
+
+say "Setting up $repo for the Software Factory"
+
+command -v gh >/dev/null 2>&1 ||
+  stop "the GitHub CLI (gh) is not installed. See install/README.md."
+
+auth="$(gh auth status 2>&1)" ||
+  stop "you are not signed in to gh. Run: gh auth login"
+if grep -q "Token scopes:" <<<"$auth" && ! grep -q "'workflow'" <<<"$auth"; then
+  stop "your gh sign-in can't add workflow files. Run: gh auth refresh --scopes workflow"
+fi
+
+admin="$(gh api "repos/$repo" --jq '.permissions.admin' 2>/dev/null)" ||
+  stop "Can't find $repo, or your gh sign-in can't see it."
+[ "$admin" = "true" ] ||
+  stop "you need to be an admin of $repo to set it up."
+branch="$(gh api "repos/$repo" --jq '.default_branch')"
+visibility="$(gh api "repos/$repo" --jq '.visibility')"
+owner_type="$(gh api "repos/$repo" --jq '.owner.type')"
+
+base_commit="$(gh api "repos/$repo/git/ref/heads/$branch" --jq '.object.sha' 2>/dev/null)" ||
+  stop "$repo is empty. On GitHub, add a README to it (install/README.md, step 1), then run this again."
+
+team_id=""
+if [ -n "$team" ]; then
+  [ "$owner_type" = "Organization" ] ||
+    stop "--bypass-team works only for a repository owned by an organization."
+  team_id="$(gh api "orgs/$owner/teams/$team" --jq '.id' 2>/dev/null)" ||
+    stop "Can't find the team '$team' in $owner."
+fi
+
+# ---- 1. Labels ---------------------------------------------------------------
+
+# Prints name<TAB>color<TAB>description for each label in sf-labels.yml.
+read_labels() {
+  awk '
+    function value(line) {
+      sub(/^[^:]*:[[:space:]]*/, "", line)
+      gsub(/^"|"$/, "", line)
+      return line
+    }
+    /^[[:space:]]*- name:/ {
+      if (name != "") print name "\t" color "\t" description
+      name = value($0); color = ""; description = ""
+    }
+    /^[[:space:]]*color:/ { color = value($0) }
+    /^[[:space:]]*description:/ { description = value($0) }
+    END { if (name != "") print name "\t" color "\t" description }
+  ' "$project/.github/sf-labels.yml"
+}
+
+step "1. Labels"
+existing_labels="$(gh api "repos/$repo/labels?per_page=100" --paginate --jq '.[].name')"
+while IFS=$'\t' read -r name color description; do
+  if grep -Fxq -- "$name" <<<"$existing_labels"; then
+    say "  already there: $name"
+  else
+    gh api --method POST "repos/$repo/labels" \
+      --raw-field "name=$name" \
+      --raw-field "color=$color" \
+      --raw-field "description=$description" \
+      --silent
+    say "  created: $name"
+  fi
+done < <(read_labels)
+
+# ---- 2. Setup PR -------------------------------------------------------------
+
+step "2. Factory files"
+base_tree="$(gh api "repos/$repo/git/commits/$base_commit" --jq '.tree.sha')"
+present="$(gh api "repos/$repo/git/trees/$base_tree?recursive=1" \
+  --jq '.tree[] | select(.type == "blob") | .path')"
+
+missing=()
+while IFS= read -r file; do
+  path="${file#"$project"/}"
+  grep -Fxq -- "$path" <<<"$present" || missing+=("$path")
+done < <(find "$project" -type f | LC_ALL=C sort)
+
+setup_pr="$(gh api "repos/$repo/pulls?head=$owner:$setup_branch&state=open" \
+  --jq '.[0].html_url // empty')"
+
+if [ ${#missing[@]} -eq 0 ]; then
+  say "  already there: every factory file is on $branch"
+elif [ -n "$setup_pr" ]; then
+  say "  already open: the setup PR, $setup_pr"
+else
+  if gh api "repos/$repo/git/ref/heads/$setup_branch" --silent 2>/dev/null; then
+    stop "a branch named $setup_branch is left over from an earlier run. Delete it on GitHub (Branches page), then run this again."
+  fi
+
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+  tree_fields=()
+  for path in "${missing[@]}"; do
+    base64 <"$project/$path" | tr -d '\n' >"$tmp/content"
+    blob="$(gh api --method POST "repos/$repo/git/blobs" \
+      --field "content=@$tmp/content" \
+      --raw-field "encoding=base64" \
+      --jq '.sha')"
+    mode="100644"
+    [ -x "$project/$path" ] && mode="100755"
+    tree_fields+=(
+      --raw-field "tree[][path]=$path"
+      --raw-field "tree[][mode]=$mode"
+      --raw-field "tree[][type]=blob"
+      --raw-field "tree[][sha]=$blob"
+    )
+  done
+
+  tree="$(gh api --method POST "repos/$repo/git/trees" \
+    --raw-field "base_tree=$base_tree" "${tree_fields[@]}" --jq '.sha')"
+  commit="$(gh api --method POST "repos/$repo/git/commits" \
+    --raw-field "message=Add the Software Factory's files" \
+    --raw-field "tree=$tree" \
+    --raw-field "parents[]=$base_commit" \
+    --jq '.sha')"
+  gh api --method POST "repos/$repo/git/refs" \
+    --raw-field "ref=refs/heads/$setup_branch" \
+    --raw-field "sha=$commit" \
+    --silent ||
+    stop "GitHub refused the setup branch. If it says 'workflow', run: gh auth refresh --scopes workflow"
+
+  body="Adds the files a project needs to run the Software Factory, copied from \`templates/project/\` in software-factory. Only files the repository didn't have are added.
+
+After merging, fill in \`input-docs/\` and the three \`scripts/\` placeholders (\`setup\`, \`test\`, \`lint\`) for the project's language.
+
+Opened by install/sf-install."
+  setup_pr="$(gh api --method POST "repos/$repo/pulls" \
+    --raw-field "title=Set up the Software Factory" \
+    --raw-field "head=$setup_branch" \
+    --raw-field "base=$branch" \
+    --raw-field "body=$body" \
+    --jq '.html_url')"
+  say "  added ${#missing[@]} files in the setup PR: $setup_pr"
+fi
+
+# ---- 3. Rulesets -------------------------------------------------------------
+
+step "3. Rulesets"
+existing_rulesets="$(gh api "repos/$repo/rulesets?includes_parents=false" --jq '.[].name')"
+for file in "$rulesets"/*.json; do
+  name="$(basename "$file" .json)"
+  if grep -Fxq -- "$name" <<<"$existing_rulesets"; then
+    say "  already there: $name (not changed)"
+    continue
+  fi
+  if [ -n "$team_id" ]; then
+    mode="pull_request"
+    [ "$name" = "sf-agent-branches" ] && mode="always"
+    # Puts the team first in the file's bypass list.
+    awk -v id="$team_id" -v mode="$mode" '
+      { print }
+      /"bypass_actors": \[/ {
+        print "    { \"actor_id\": " id ", \"actor_type\": \"Team\", \"bypass_mode\": \"" mode "\" },"
+      }
+    ' "$file" | gh api --method POST "repos/$repo/rulesets" --input - --silent
+  else
+    gh api --method POST "repos/$repo/rulesets" --input "$file" --silent
+  fi
+  say "  imported: $name"
+done
+
+# ---- 4. Security settings ----------------------------------------------------
+
+step "4. Security settings"
+turn_on() {
+  local label="$1"
+  shift
+  if gh api "$@" --silent 2>/dev/null; then
+    say "  on: $label"
+  else
+    say "  could not turn on: $label (turn it on in Settings, or ask sf-check what's missing)"
+  fi
+}
+if [ "$visibility" = "public" ]; then
+  turn_on "Private vulnerability reporting" \
+    --method PUT "repos/$repo/private-vulnerability-reporting"
+  turn_on "Dependabot alerts" --method PUT "repos/$repo/vulnerability-alerts"
+  turn_on "Dependabot security updates" --method PUT "repos/$repo/automated-security-fixes"
+  turn_on "Secret scanning with push protection" --method PATCH "repos/$repo" \
+    --raw-field "security_and_analysis[secret_scanning][status]=enabled" \
+    --raw-field "security_and_analysis[secret_scanning_push_protection][status]=enabled"
+  turn_on "CodeQL default setup" --method PATCH "repos/$repo/code-scanning/default-setup" \
+    --raw-field "state=configured"
+else
+  say "  skipped: $repo is $visibility, and these settings are free only on public repositories"
+fi
+
+# ---- 5. Check ----------------------------------------------------------------
+
+step "5. Checking everything (install/sf-check)"
+"$here/sf-check" --repo "$repo" || true
+
+step "Next:"
+if [ -n "$setup_pr" ]; then
+  say "  Merge the setup PR: $setup_pr"
+  say "  Then run: install/sf-check --repo $repo"
+else
+  say "  Fix anything marked MISSING above, then run: install/sf-check --repo $repo"
+fi

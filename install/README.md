@@ -1,0 +1,113 @@
+# Install the Software Factory on a repository
+
+Follow these steps in order. They take about 15 minutes. At the end, a check prints a list with a tick against everything the factory needs.
+
+You need:
+
+- A GitHub account. The repository can be under your personal account or an organization where you are an owner.
+- A Claude Pro or Max subscription, for the token the factory's coding agent signs in with.
+- A terminal (Mac, Linux, or Windows with WSL) with `git`, the GitHub CLI `gh` ([install it](https://cli.github.com)) and Claude Code ([install it](https://code.claude.com/docs/en/setup)).
+
+Steps 1 to 3 are clicks on github.com. Step 4 is the terminal. Your secrets are pasted into GitHub by you in step 3 and never pass through the factory's scripts.
+
+## 1. Create the repository
+
+1. On GitHub, click **New repository**.
+2. Name it, choose **Public**, and tick **Add a README**.
+3. Click **Create repository**.
+
+The README matters: the install step opens a pull request, and a pull request needs a `main` branch to go into.
+
+## 2. Create your GitHub App and install it
+
+The factory's automation acts as a GitHub App that you own, so its pull requests and comments show as your App, not as you.
+
+1. Open the link for where your repository lives. It fills in the App's settings for you.
+   - Personal account: [create the App](https://github.com/settings/apps/new?name=my-sf-builder&url=https://github.com/rtfexplore-sandbox/software-factory&public=false&webhook_active=false&contents=write&issues=write&pull_requests=write)
+   - Organization: the same link with `settings/apps/new` changed to `organizations/YOUR-ORG/settings/apps/new`
+2. Change the name if you like (it must be unique on GitHub). Check that the page shows these repository permissions: **Contents**, **Issues** and **Pull requests**, each **Read and write**. **Webhook** is not ticked.
+3. Click **Create GitHub App**.
+4. On the App's page, copy the **Client ID**. You need it in step 3.
+5. Scroll to **Private keys** and click **Generate a private key**. A `.pem` file downloads. Keep it until step 3, then delete it.
+6. In the left menu, click **Install App**, then **Install**. Choose **Only select repositories**, pick your new repository, and click **Install**.
+
+## 3. Add the three secrets
+
+First make the Claude token. In a terminal, run:
+
+```
+claude setup-token
+```
+
+It opens a browser to sign in to Claude, then prints a token. Copy it.
+
+Then, on GitHub, open your repository's **Settings > Secrets and variables > Actions** and click **New repository secret** three times:
+
+| Name | Value |
+|---|---|
+| `SF_APP_CLIENT_ID` | The Client ID from step 2 |
+| `SF_APP_PRIVATE_KEY` | The whole contents of the `.pem` file, including the `BEGIN` and `END` lines |
+| `CLAUDE_CODE_OAUTH_TOKEN` | The token `claude setup-token` printed |
+
+Now delete the `.pem` file from your computer.
+
+## 4. Run the install script
+
+In a terminal, run these one at a time.
+
+Sign in to GitHub, if you haven't already:
+
+```
+gh auth login
+```
+
+Let that sign-in add workflow files. GitHub refuses any change to `.github/workflows/` without this:
+
+```
+gh auth refresh --scopes workflow
+```
+
+Get the factory:
+
+```
+gh repo clone rtfexplore-sandbox/software-factory
+```
+
+Run the install, with your repository's name in place of `you/your-repo`:
+
+```
+software-factory/install/sf-install --repo you/your-repo
+```
+
+It prints what it does, step by step:
+
+1. Creates the factory's labels.
+2. Opens a pull request, "Set up the Software Factory", that adds the factory's files.
+3. Imports two rulesets: `sf-protect-main` (changes reach `main` only through a reviewed pull request with the checks green) and `sf-agent-branches` (the App may write only to `cc/` branches).
+4. On a public repository, turns on the free security settings: private vulnerability reporting, Dependabot alerts and security updates, secret scanning with push protection, and CodeQL.
+5. Runs the check, `sf-check`.
+
+You can run it again at any time. Anything already in place is left as it is.
+
+## 5. Merge the setup pull request
+
+1. Open the pull request the script printed. Wait for its checks to go green (about a minute).
+2. Click **Merge pull request**. GitHub asks for an approval first, and you can't approve your own pull request. Tick the box to merge without waiting for the requirements (you can, as the repository's admin), then confirm.
+
+## 6. Check everything
+
+```
+software-factory/install/sf-check --repo you/your-repo
+```
+
+Every line should start with `ok`. A `MISSING` line says what to do. A `?` line is something your gh sign-in can't see: the App's installation is one, and your first build shows it instead, because the App comments on the PR Order.
+
+## Working with other people
+
+- **On your own:** nothing to do. The rulesets let the repository's admins merge their own pull requests, such as an Input Document change, without a second person's approval. The App's pull requests you approve in the normal way.
+- **With one colleague:** invite them to the repository with the **Admin** role. They are covered by the same rule.
+- **With a team:** in an organization, run the install with `--bypass-team TEAM`, where TEAM is the team's short name from its URL. The team can then merge without a second approval, without being admins.
+
+## What's next
+
+Write your Input Documents in `input-docs/`, fill in `scripts/setup`, `scripts/test` and `scripts/lint` for your project's language, and create your first PR Orders with the **PR Order** issue form.
