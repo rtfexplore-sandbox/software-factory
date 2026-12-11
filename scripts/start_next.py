@@ -10,6 +10,12 @@ script looks at every issue the closed one was blocking:
                                          build starts.
   draft, and no open blocker left     -> comment only. A draft is never
                                          started: it is the person's waypoint.
+  a gate, and no open blocker left    -> comment only, telling the person it
+                                         is their turn. A gate is a plain issue
+                                         (no sf:type: label), such as "Start
+                                         milestone 2", that PR Orders are
+                                         blocked by; closing it as completed
+                                         lets them go on.
   anything else                       -> left alone.
 
 An issue closed as not planned starts nothing. This is a plain script, not an
@@ -25,7 +31,8 @@ import sys
 
 from github_api import STATUS_PREFIX, gh_api, set_status
 
-TYPE_LABEL = "sf:type:pr-order"
+TYPE_PREFIX = "sf:type:"
+TYPE_LABEL = TYPE_PREFIX + "pr-order"
 READY_LABEL = STATUS_PREFIX + "ready"
 WAITING_LABEL = STATUS_PREFIX + "waiting"
 DRAFT_LABEL = STATUS_PREFIX + "draft"
@@ -43,9 +50,22 @@ def plan(closed: dict, dependents: list[tuple[dict, list[dict]]]) -> list[tuple]
     actions = []
     for issue, blockers in dependents:
         labels = {label["name"] for label in issue["labels"]}
-        if issue["state"] != "open" or TYPE_LABEL not in labels:
+        if issue["state"] != "open":
             continue
         if any(b["state"] != "closed" for b in blockers):
+            continue
+        if not any(name.startswith(TYPE_PREFIX) for name in labels):
+            actions.append(
+                (
+                    "note",
+                    issue["number"],
+                    f"{done}, and nothing blocks this issue now. "
+                    "Close it as completed when you are ready to go on: "
+                    "that starts the PR Orders waiting on it.",
+                )
+            )
+            continue
+        if TYPE_LABEL not in labels:
             continue
         if WAITING_LABEL in labels:
             actions.append(
@@ -93,7 +113,7 @@ def main(argv: list[str]) -> int:
             set_status(repo, issue, READY_LABEL)
             print(f"Started #{issue}.")
         else:
-            print(f"Told draft #{issue} that nothing blocks it now.")
+            print(f"Told #{issue} that nothing blocks it now.")
     if not actions:
         print(f"#{number} closed; no PR Order to start.")
     return 0

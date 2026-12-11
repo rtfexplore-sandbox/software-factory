@@ -10,6 +10,10 @@
 #                                     the project's "SF build PR" runs.
 #   draft, no open blocker left    -> comment only. A draft is a waypoint:
 #                                     the chain stops there for a person.
+#   gate, no open blocker left     -> comment only: the person's turn. A gate
+#                                     is a plain issue (no sf:type: label),
+#                                     such as "Start milestone 2"; closing it
+#                                     as completed lets its PR Orders go on.
 # Anything else is left alone.
 
 name: Start next

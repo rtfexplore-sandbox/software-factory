@@ -58,9 +58,34 @@ def test_other_statuses_closed_issues_and_non_pr_orders_are_left_alone():
         (pr_order(5, "failed"), [DONE]),
         (pr_order(6, "building"), [DONE]),
         (pr_order(7, "waiting", state="closed"), [DONE]),
-        (issue(8, labels=(STATUS + "waiting",)), [DONE]),
+        (issue(8, labels=("sf:type:input-doc-change",)), [DONE]),
     ]
     assert start_next.plan(DONE, dependents) == []
+
+
+# Gates: a plain issue (no sf:type: label) that PR Orders are blocked by. A
+# person closes it as completed to let them go on.
+
+
+def test_a_gate_with_no_open_blocker_left_tells_the_person_it_is_their_turn():
+    actions = start_next.plan(DONE, [(issue(10, title="Start milestone 2"), [DONE])])
+    assert actions == [
+        (
+            "note",
+            10,
+            "#2 (Set up) is done, and nothing blocks this issue now. "
+            "Close it as completed when you are ready to go on: "
+            "that starts the PR Orders waiting on it.",
+        ),
+    ]
+
+
+def test_a_gate_with_another_open_blocker_gets_no_note():
+    assert start_next.plan(DONE, [(issue(10), [DONE, issue(9)])]) == []
+
+
+def test_a_closed_gate_gets_no_note():
+    assert start_next.plan(DONE, [(issue(10, state="closed"), [DONE])]) == []
 
 
 def test_an_issue_closed_as_not_planned_starts_nothing():
