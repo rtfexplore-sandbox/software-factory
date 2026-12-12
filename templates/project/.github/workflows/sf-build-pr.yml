@@ -32,14 +32,15 @@ on:
 # Nothing by default. Each job asks for only what it needs.
 permissions: {}
 
-# One run at a time per issue: a second ready label waits for the first run.
-concurrency:
-  group: sf-build-pr-${{ github.event.issue.number }}
-  cancel-in-progress: false
-
 jobs:
   build:
     if: github.event.label.name == 'sf:pr-order:status:ready'
+    # One build at a time per issue: a second ready label waits for the first
+    # build. Set on this job, not the whole workflow, so a run for any other
+    # label skips at once instead of queueing (and then showing as cancelled).
+    concurrency:
+      group: sf-build-pr-${{ github.event.issue.number }}
+      cancel-in-progress: false
     # The factory's build run. It runs here, in this repo, and gets only the
     # three secrets named below.
     uses: rtfexplore-sandbox/software-factory/.github/workflows/build-pr.yml@main
