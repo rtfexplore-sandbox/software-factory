@@ -64,6 +64,12 @@ def load_commits(work: Path, branch: str) -> tuple[str, list[str], list[str]]:
     return head, commits, [path for path in changed if path]
 
 
+def run_minutes(meta: dict | None) -> float | None:
+    """The agent's minutes, or None when it never ran."""
+    duration_ms = (meta or {}).get("duration_ms") or 0
+    return round(duration_ms / 60000, 1) or None
+
+
 def main() -> int:
     work, issue = Path(sys.argv[1]), int(sys.argv[2])
     env = os.environ
@@ -97,7 +103,7 @@ def main() -> int:
     facts = {
         "run_url": run_url,
         "finished_at": datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
-        "minutes": round((meta or {}).get("duration_ms", 0) / 60000, 1) or None,
+        "minutes": run_minutes(meta),
         "turns": (meta or {}).get("num_turns"),
         "factory_sha": env.get("FACTORY_SHA", "")[:12],
         "claude_code_version": env.get("CLAUDE_CODE_VERSION", ""),

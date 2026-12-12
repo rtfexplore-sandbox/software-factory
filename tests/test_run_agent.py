@@ -2,6 +2,7 @@ import pytest
 from run_agent import (
     build_command,
     claude_error,
+    clean_token,
     extract_result,
     github_token_names,
     run_meta,
@@ -77,27 +78,36 @@ def test_meta_records_the_limits_hit():
     assert run_meta({}, None, True)["timed_out"] is True
 
 
-def test_a_clean_claude_token_is_fine():
-    assert token_problem({"CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-abc"}) is None
+def test_a_clean_claude_token_is_kept():
+    env = {"CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-abc", "PATH": "/bin"}
+    assert clean_token(env) == (env, False)
 
 
 @pytest.mark.parametrize(
-    "env",
+    "pasted",
     [
-        {},
-        {"CLAUDE_CODE_OAUTH_TOKEN": ""},
-        {"CLAUDE_CODE_OAUTH_TOKEN": " sk-ant-oat01-abc"},
-        {"CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-abc\n"},
-        {"CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01 abc"},
+        " sk-ant-oat01-abc",
+        "sk-ant-oat01-abc\n",
+        # A terminal wraps the long token, and the copy keeps the line break.
+        "sk-ant-oat01-a\nbc",
+        "\tsk-ant-oat01-ab c \r\n",
     ],
 )
-def test_a_missing_or_badly_pasted_claude_token_is_named(env):
-    problem = token_problem(env)
-    assert "CLAUDE_CODE_OAUTH_TOKEN" in problem
+def test_spaces_and_line_breaks_are_taken_out_of_the_token(pasted):
+    env, cleaned = clean_token({"CLAUDE_CODE_OAUTH_TOKEN": pasted, "PATH": "/bin"})
+    assert env == {"CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-abc", "PATH": "/bin"}
+    assert cleaned is True
 
 
-def test_the_problem_never_contains_the_token():
-    assert "abc" not in token_problem({"CLAUDE_CODE_OAUTH_TOKEN": " abc"})
+@pytest.mark.parametrize(
+    "env", [{}, {"CLAUDE_CODE_OAUTH_TOKEN": ""}, {"CLAUDE_CODE_OAUTH_TOKEN": " \n"}]
+)
+def test_a_missing_claude_token_is_named(env):
+    assert "CLAUDE_CODE_OAUTH_TOKEN" in token_problem(env)
+
+
+def test_a_token_with_stray_spaces_is_no_problem():
+    assert token_problem({"CLAUDE_CODE_OAUTH_TOKEN": " abc\n"}) is None
 
 
 def test_claude_error_keeps_claudes_own_message():

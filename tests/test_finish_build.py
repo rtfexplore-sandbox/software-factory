@@ -1,6 +1,7 @@
 import subprocess
 
-from finish_build import load_commits
+import pytest
+from finish_build import load_commits, run_minutes
 
 
 def git(repo, *args):
@@ -54,3 +55,17 @@ def test_reads_the_agents_commits_from_the_bundle(tmp_path, monkeypatch):
 
 def test_no_bundle_means_no_commits(tmp_path):
     assert load_commits(tmp_path, "pr-order-24-help") == ("", [], [])
+
+
+@pytest.mark.parametrize(
+    ("meta", "minutes"),
+    [
+        (None, None),
+        ({}, None),
+        # The agent never started: run_agent.py writes the keys with no value.
+        ({"duration_ms": None, "num_turns": None}, None),
+        ({"duration_ms": 90000}, 1.5),
+    ],
+)
+def test_minutes_of_the_run(meta, minutes):
+    assert run_minutes(meta) == minutes

@@ -73,20 +73,23 @@ def github_token_names(env: dict) -> list[str]:
     return [name for name in GITHUB_TOKEN_NAMES if name in env]
 
 
+def clean_token(env: dict) -> tuple[dict, bool]:
+    """The environment with spaces and line breaks taken out of the Claude
+    token, and whether any were. A token never holds whitespace; a pasted one
+    often does, such as a line break where a terminal wrapped it."""
+    token = env.get("CLAUDE_CODE_OAUTH_TOKEN", "")
+    cleaned = "".join(token.split())
+    if cleaned == token:
+        return env, False
+    return env | {"CLAUDE_CODE_OAUTH_TOKEN": cleaned}, True
+
+
 def token_problem(env: dict) -> str | None:
     """Why the Claude token can't work, or None. Never includes the token."""
-    token = env.get("CLAUDE_CODE_OAUTH_TOKEN", "")
-    if not token:
+    if not "".join(env.get("CLAUDE_CODE_OAUTH_TOKEN", "").split()):
         return (
             "The CLAUDE_CODE_OAUTH_TOKEN secret is missing or empty. Add it"
             " under the repository's Settings > Secrets and variables > Actions."
-        )
-    if token != token.strip() or any(c.isspace() for c in token):
-        return (
-            "The CLAUDE_CODE_OAUTH_TOKEN secret has a space or line break in it,"
-            " usually from copying it. Paste it again under the repository's"
-            " Settings > Secrets and variables > Actions, with nothing before"
-            " or after it."
         )
     return None
 
@@ -176,6 +179,14 @@ def main() -> int:
         meta = run_meta({}, None, False) | {"error": problem}
         (work / "agent-meta.json").write_text(json.dumps(meta, indent=2) + "\n")
         return 1
+    env, cleaned = clean_token(dict(os.environ))
+    if cleaned:
+        summarize(
+            [
+                "Took spaces or line breaks out of the CLAUDE_CODE_OAUTH_TOKEN"
+                " secret before using it (they come from copying it)."
+            ]
+        )
 
     command = build_command(
         int(issue_number),
@@ -187,7 +198,11 @@ def main() -> int:
     timed_out = False
     try:
         completed = subprocess.run(
-            command, capture_output=True, text=True, timeout=TIME_LIMIT_MINUTES * 60
+            command,
+            capture_output=True,
+            text=True,
+            timeout=TIME_LIMIT_MINUTES * 60,
+            env=env,
         )
         stdout, exit_code = completed.stdout, completed.returncode
     except subprocess.TimeoutExpired as expired:
