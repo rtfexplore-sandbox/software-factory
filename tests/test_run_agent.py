@@ -1,9 +1,11 @@
 import pytest
 from run_agent import (
     build_command,
+    claude_error,
     extract_result,
     github_token_names,
     run_meta,
+    token_problem,
     unattended_prompt,
 )
 
@@ -73,3 +75,42 @@ def test_meta_records_the_limits_hit():
     assert meta["subtype"] == "error_max_turns"
     assert (meta["exit_code"], meta["timed_out"], meta["num_turns"]) == (1, False, 150)
     assert run_meta({}, None, True)["timed_out"] is True
+
+
+def test_a_clean_claude_token_is_fine():
+    assert token_problem({"CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-abc"}) is None
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {},
+        {"CLAUDE_CODE_OAUTH_TOKEN": ""},
+        {"CLAUDE_CODE_OAUTH_TOKEN": " sk-ant-oat01-abc"},
+        {"CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-abc\n"},
+        {"CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01 abc"},
+    ],
+)
+def test_a_missing_or_badly_pasted_claude_token_is_named(env):
+    problem = token_problem(env)
+    assert "CLAUDE_CODE_OAUTH_TOKEN" in problem
+
+
+def test_the_problem_never_contains_the_token():
+    assert "abc" not in token_problem({"CLAUDE_CODE_OAUTH_TOKEN": " abc"})
+
+
+def test_claude_error_keeps_claudes_own_message():
+    output = {"is_error": True, "result": "Invalid API key · Please run /login"}
+    assert claude_error(output) == "Invalid API key · Please run /login"
+
+
+def test_claude_error_is_short_and_only_for_errors():
+    assert len(claude_error({"is_error": True, "result": "x" * 2000})) <= 300
+    assert claude_error({"is_error": False, "result": "fine"}) is None
+    assert claude_error({}) is None
+
+
+def test_meta_carries_the_error():
+    meta = run_meta({"is_error": True, "result": "Not logged in"}, 1, False)
+    assert meta["error"] == "Not logged in"

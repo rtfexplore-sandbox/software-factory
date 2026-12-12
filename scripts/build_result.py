@@ -165,10 +165,13 @@ def decide(
         )
     if result is None:
         if meta.get("exit_code") != 0 or meta.get("is_error"):
+            said = meta.get("error")
+            if meta.get("exit_code") is None and said:
+                return failed("agent_crashed", f"Claude Code did not start: {said}")
             return failed(
                 "agent_crashed",
-                f"Claude Code stopped with an error (exit code {meta.get('exit_code')}"
-                f", {meta.get('subtype') or 'no subtype'}).",
+                f"Claude Code stopped with an error (exit code {meta.get('exit_code')})"
+                + (f": {said}" if said else ". The run log may say more."),
             )
         return failed("no_result", "The agent ended without returning a result.")
 

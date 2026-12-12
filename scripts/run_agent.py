@@ -73,6 +73,32 @@ def github_token_names(env: dict) -> list[str]:
     return [name for name in GITHUB_TOKEN_NAMES if name in env]
 
 
+def token_problem(env: dict) -> str | None:
+    """Why the Claude token can't work, or None. Never includes the token."""
+    token = env.get("CLAUDE_CODE_OAUTH_TOKEN", "")
+    if not token:
+        return (
+            "The CLAUDE_CODE_OAUTH_TOKEN secret is missing or empty. Add it"
+            " under the repository's Settings > Secrets and variables > Actions."
+        )
+    if token != token.strip() or any(c.isspace() for c in token):
+        return (
+            "The CLAUDE_CODE_OAUTH_TOKEN secret has a space or line break in it,"
+            " usually from copying it. Paste it again under the repository's"
+            " Settings > Secrets and variables > Actions, with nothing before"
+            " or after it."
+        )
+    return None
+
+
+def claude_error(output: dict) -> str | None:
+    """Claude Code's own error message, shortened, when it stopped on an error."""
+    if not output.get("is_error"):
+        return None
+    message = str(output.get("result") or "").strip()
+    return message[:300] or None
+
+
 def unattended_prompt(template: Path, pr_order_path: str) -> str:
     return template.read_text().replace("{pr_order_path}", pr_order_path)
 
@@ -121,6 +147,7 @@ def run_meta(output: dict, exit_code: int | None, timed_out: bool) -> dict:
         "is_error": output.get("is_error"),
         "num_turns": output.get("num_turns"),
         "duration_ms": output.get("duration_ms"),
+        "error": claude_error(output),
     }
 
 
@@ -142,6 +169,13 @@ def main() -> int:
         print(f"A GitHub token ({', '.join(found)}) is in the agent's environment.")
         return 1
     summarize(["No GitHub token in the agent step's environment."])
+
+    problem = token_problem(os.environ)
+    if problem:
+        summarize([problem])
+        meta = run_meta({}, None, False) | {"error": problem}
+        (work / "agent-meta.json").write_text(json.dumps(meta, indent=2) + "\n")
+        return 1
 
     command = build_command(
         int(issue_number),
@@ -180,6 +214,7 @@ def main() -> int:
             f"Minutes: {(output.get('duration_ms') or 0) // 60000}",
             f"Outcome: {result.get('outcome') if result else 'none'}",
         ]
+        + ([f"Claude Code said: {meta['error']}"] if meta["error"] else [])
     )
     if result is None:
         print("The agent ended without a structured result.")
