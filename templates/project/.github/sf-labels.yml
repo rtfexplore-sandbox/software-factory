@@ -17,27 +17,33 @@ labels:
     description: "An Input Document needs to change"
 
   # PR Order status (exactly one per PR Order)
+  #
+  # Colours say who sets the label. Strong green: ready, the only status a
+  # person sets (the go-button). Grey: draft, set by the PR Order form. Pale:
+  # everything the factory sets to report back: pale blue = the factory is on
+  # it or waiting (waiting, building); pale yellow = your move (pr-open,
+  # needs-answer, nothing-to-do); pale red = failed.
   - name: "sf:pr-order:status:draft"
     color: "ededed"
     description: "Being written, not released"
   - name: "sf:pr-order:status:ready"
     color: "0e8a16"
-    description: "Approved: build when its dependencies are done"
+    description: "Set by you: approved, build when its dependencies are done"
   - name: "sf:pr-order:status:waiting"
-    color: "c5def5"
+    color: "d4e5f7"
     description: "Approved, waiting for its dependencies; starts by itself"
   - name: "sf:pr-order:status:building"
-    color: "fbca04"
+    color: "d4e5f7"
     description: "An agent is building it"
   - name: "sf:pr-order:status:pr-open"
-    color: "5319e7"
+    color: "f9e1a8"
     description: "A PR is waiting for a human"
   - name: "sf:pr-order:status:needs-answer"
-    color: "d876e3"
+    color: "f9e1a8"
     description: "The agent stopped with a question: read its comment and answer"
   - name: "sf:pr-order:status:nothing-to-do"
-    color: "c2e0c6"
+    color: "f9e1a8"
     description: "Nothing to build: the code already does it"
   - name: "sf:pr-order:status:failed"
-    color: "b60205"
+    color: "f5c6c6"
     description: "The run gave up or broke"
