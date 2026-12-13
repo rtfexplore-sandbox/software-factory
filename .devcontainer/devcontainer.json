@@ -1,0 +1,13 @@
+// The install Codespace: a terminal in the browser for installing the factory
+// on a repository, so an evaluator needs no laptop (install/README.md, "Where
+// you run the commands"). The features add the GitHub CLI and Claude Code
+// (which needs Node), the two tools the install steps use.
+{
+  "name": "software-factory install",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+  "features": {
+    "ghcr.io/devcontainers/features/node:2": { "version": "lts" },
+    "ghcr.io/devcontainers/features/github-cli:1": {},
+    "ghcr.io/anthropics/devcontainer-features/claude-code:1": {}
+  }
+}

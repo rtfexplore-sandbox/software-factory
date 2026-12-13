@@ -14,8 +14,10 @@
 #      the factory in those files is pinned to this copy's release: its full
 #      commit id, with the version name in a comment.
 #   3. Imports the two rulesets in templates/rulesets/.
-#   4. Turns on the free security settings (public repositories only).
-#   5. Runs install/sf-check, the read-only check.
+#   4. Limits who can open pull requests to collaborators, and asks for
+#      approval before any outside contributor's workflow run.
+#   5. Turns on the free security settings (public repositories only).
+#   6. Runs install/sf-check, the read-only check.
 set -euo pipefail
 
 factory_repo="rtfexplore-sandbox/software-factory"
@@ -252,9 +254,6 @@ for file in "$rulesets"/*.json; do
   say "  imported: $name"
 done
 
-# ---- 4. Security settings ----------------------------------------------------
-
-step "4. Security settings"
 turn_on() {
   local label="$1"
   shift
@@ -264,6 +263,22 @@ turn_on() {
     say "  could not turn on: $label (turn it on in Settings, or ask sf-check what's missing)"
   fi
 }
+
+# ---- 4. Who can open pull requests and run workflows -------------------------
+
+# The factory trusts only people with a role on the repository. These two
+# settings keep everyone else from opening pull requests, and make sure a
+# maintainer looks before an outsider's pull request runs any workflow.
+step "4. Who can open pull requests and run workflows"
+turn_on "Pull requests from collaborators only" --method PATCH "repos/$repo" \
+  --raw-field "pull_request_creation_policy=collaborators_only"
+turn_on "Approval for every outside contributor's workflow runs" \
+  --method PUT "repos/$repo/actions/permissions/fork-pr-contributor-approval" \
+  --raw-field "approval_policy=all_external_contributors"
+
+# ---- 5. Security settings ----------------------------------------------------
+
+step "5. Security settings"
 if [ "$visibility" = "public" ]; then
   turn_on "Private vulnerability reporting" \
     --method PUT "repos/$repo/private-vulnerability-reporting"
@@ -278,9 +293,9 @@ else
   say "  skipped: $repo is $visibility, and these settings are free only on public repositories"
 fi
 
-# ---- 5. Check ----------------------------------------------------------------
+# ---- 6. Check ----------------------------------------------------------------
 
-step "5. Checking everything (install/sf-check)"
+step "6. Checking everything (install/sf-check)"
 check_passed="no"
 "$here/sf-check" --repo "$repo" && check_passed="yes"
 

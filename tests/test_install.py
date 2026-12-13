@@ -91,6 +91,7 @@ def fresh_repo(owner_type="User", visibility="public", admin=True):
                     "visibility": visibility,
                     "owner": {"login": "acme", "type": owner_type},
                     "permissions": {"admin": admin},
+                    "pull_request_creation_policy": "all",
                     "security_and_analysis": {
                         "secret_scanning": {"status": "disabled"},
                         "secret_scanning_push_protection": {"status": "disabled"},
@@ -120,6 +121,10 @@ def fresh_repo(owner_type="User", visibility="public", admin=True):
             f"PUT {r}/automated-security-fixes": ok(status=204),
             f"PATCH {r}": ok({}),
             f"PATCH {r}/code-scanning/default-setup": ok({}, 202),
+            f"PUT {r}/actions/permissions/fork-pr-contributor-approval": ok(status=204),
+            f"GET {r}/actions/permissions/fork-pr-contributor-approval": ok(
+                {"approval_policy": "first_time_contributors"}
+            ),
             f"GET {r}/actions/secrets": ok({"secrets": []}),
             f"GET {r}/actions/organization-secrets": ok({"secrets": []}),
             f"GET {r}/private-vulnerability-reporting": ok({"enabled": False}),
@@ -143,6 +148,10 @@ def installed_repo(owner_type="User"):
         "secret_scanning_push_protection": {"status": "enabled"},
         "dependabot_security_updates": {"status": "enabled"},
     }
+    routes[f"GET {r}"]["body"]["pull_request_creation_policy"] = "collaborators_only"
+    routes[f"GET {r}/actions/permissions/fork-pr-contributor-approval"] = ok(
+        {"approval_policy": "all_external_contributors"}
+    )
     routes[f"GET {r}/git/trees/base-tree?recursive=1"] = ok(
         {"tree": [{"path": p, "type": "blob"} for p in ["README.md", *TEMPLATE_FILES]]}
     )
@@ -301,7 +310,7 @@ def test_install_turns_on_the_free_security_settings_on_a_public_repo(fake):
     assert gh.calls("PUT", "/automated-security-fixes")
     codeql = gh.calls("PATCH", "/code-scanning/default-setup")
     assert codeql[0]["fields"] == {"state": "configured"}
-    patch = [c for c in gh.calls("PATCH") if c["path"] == f"repos/{REPO}"][0]
+    patch = [c for c in gh.calls("PATCH") if "security_and_analysis" in c["fields"]][0]
     sa = patch["fields"]["security_and_analysis"]
     assert sa["secret_scanning"]["status"] == "enabled"
     assert sa["secret_scanning_push_protection"]["status"] == "enabled"
@@ -311,8 +320,85 @@ def test_install_skips_security_settings_on_a_private_repo(fake):
     gh = fake(fresh_repo(visibility="private"))
     result = gh.run(INSTALL, "--repo", REPO)
     assert result.returncode == 0, result.stderr
-    assert not gh.calls("PUT")
+    puts = [c["path"] for c in gh.calls("PUT")]
+    assert puts == [f"repos/{REPO}/actions/permissions/fork-pr-contributor-approval"]
     assert "private" in result.stdout
+
+
+# Who may open pull requests, and whose workflow runs need approval
+
+
+def repo_patches(gh):
+    return [c["fields"] for c in gh.calls("PATCH") if c["path"] == f"repos/{REPO}"]
+
+
+@pytest.mark.parametrize("visibility", ["public", "private"])
+def test_install_limits_prs_to_collaborators(fake, visibility):
+    gh = fake(fresh_repo(visibility=visibility))
+    result = gh.run(INSTALL, "--repo", REPO)
+    assert result.returncode == 0, result.stderr
+    assert {"pull_request_creation_policy": "collaborators_only"} in repo_patches(gh)
+    assert "on: Pull requests from collaborators only" in result.stdout
+
+
+@pytest.mark.parametrize("visibility", ["public", "private"])
+def test_install_asks_approval_for_every_outside_contributors_runs(fake, visibility):
+    gh = fake(fresh_repo(visibility=visibility))
+    result = gh.run(INSTALL, "--repo", REPO)
+    assert result.returncode == 0, result.stderr
+    put = gh.calls("PUT", "/actions/permissions/fork-pr-contributor-approval")
+    assert put[0]["fields"] == {"approval_policy": "all_external_contributors"}
+    assert "on: Approval for every outside contributor's workflow runs" in result.stdout
+
+
+def test_a_refused_repository_setting_is_reported_and_install_goes_on(fake):
+    state = fresh_repo()
+    state["routes"][
+        f"PUT repos/{REPO}/actions/permissions/fork-pr-contributor-approval"
+    ] = {"status": 409, "body": {"message": "Set by the organization"}}
+    gh = fake(state)
+    result = gh.run(INSTALL, "--repo", REPO)
+    assert result.returncode == 0, result.stderr
+    assert "could not turn on: Approval for every outside contributor" in result.stdout
+    assert gh.calls("POST", "/rulesets") or "already there" in result.stdout
+
+
+def test_check_flags_prs_open_to_everyone_and_first_time_only_approval(fake):
+    state = installed_repo()
+    r = f"repos/{REPO}"
+    state["routes"][f"GET {r}"]["body"]["pull_request_creation_policy"] = "all"
+    state["routes"][f"GET {r}/actions/permissions/fork-pr-contributor-approval"] = ok(
+        {"approval_policy": "first_time_contributors"}
+    )
+    gh = fake(state)
+    result = gh.run(CHECK, "--repo", REPO)
+    assert result.returncode == 1
+    assert "MISSING  Pull requests from collaborators only" in result.stdout
+    assert (
+        "MISSING  Approval for every outside contributor's workflow runs"
+        in result.stdout
+    )
+    assert gh.writes() == []
+
+
+def test_check_passes_the_two_repository_settings_when_set(fake):
+    gh = fake(installed_repo())
+    result = gh.run(CHECK, "--repo", REPO)
+    assert "ok       Pull requests from collaborators only" in result.stdout
+    assert "ok       Approval for every outside contributor's workflow runs" in (
+        result.stdout
+    )
+
+
+def test_check_says_plainly_when_it_cannot_read_the_approval_setting(fake):
+    state = installed_repo()
+    state["routes"][
+        f"GET repos/{REPO}/actions/permissions/fork-pr-contributor-approval"
+    ] = {"status": 403, "body": {"message": "Resource not accessible"}}
+    gh = fake(state)
+    result = gh.run(CHECK, "--repo", REPO)
+    assert result.returncode == 0, result.stdout
+    assert "?        Approval for every outside contributor" in result.stdout
 
 
 def test_a_failing_security_setting_is_reported_and_install_goes_on(fake):
@@ -351,6 +437,7 @@ def test_a_second_run_changes_nothing(fake):
                 "vulnerability-alerts",
                 "automated-security-fixes",
                 "default-setup",
+                "fork-pr-contributor-approval",
             )
         )
         and c["path"] != f"repos/{REPO}"
