@@ -126,7 +126,7 @@ uses: rtfexplore-sandbox/software-factory/.github/workflows/build-pr.yml@<40-cha
 
 Nobody can change what that commit holds, so the factory your builds run changes only when you merge a change to those lines.
 
-- **The usual way:** when a new factory version is released, Dependabot opens one pull request, "Bump the software-factory group", that moves all five lines. Read the release notes it links to, wait for the checks, and merge it. Dependabot looks once a week; to look now, open **Insights > Dependency graph > Dependabot** and click **Check for updates** beside `.github/dependabot.yml`.
+- **The usual way:** when a new factory version is released, Dependabot opens one pull request, "Bump the software-factory group", that moves all five lines. Read the release notes it links to, wait for the checks, and merge it. Dependabot makes most updates wait 3 days after a release, but the template's `dependabot.yml` exempts the factory, so its PR comes at Dependabot's next look. Dependabot looks once a week; to look now, open **Insights > Dependency graph > Dependabot** and click **Check for updates** beside `.github/dependabot.yml`.
 - **By hand:** change the commit id and the comment on all five lines to the new release's, in one pull request. `install/sf-check` says `ok factory version` when all five match, and `MISSING` if one still says `@main` or two versions are mixed.
 - **In a Codespace:** after merging, run `bash .devcontainer/get-factory.sh` (or rebuild the Codespace) so `/sf:build-pr` matches too.
 
