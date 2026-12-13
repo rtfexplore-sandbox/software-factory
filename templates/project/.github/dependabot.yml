@@ -9,6 +9,13 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # Factory releases skip the 3-day wait GitHub applies to every update:
+    # the repo owner publishes them and still reviews each upgrade PR.
+    # Everything else keeps the wait.
+    cooldown:
+      default-days: 3
+      exclude:
+        - "rtfexplore-sandbox/software-factory*"
     groups:
       software-factory:
         patterns:
