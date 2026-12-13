@@ -1,13 +1,16 @@
 """Tests for scripts/pause.py, the pause switch and the restart."""
 
+import subprocess
+
 import pause
+import pytest
 
 PAUSE = "sf:type:pause"
 TYPE = "sf:type:pr-order"
 STATUS = "sf:pr-order:status:"
 
 
-def issue(number, state="open", labels=(), reason=None, title=None, who="MEMBER"):
+def issue(number, state="open", labels=(), reason=None, title=None, who="dana"):
     """An issue shaped like the GitHub REST API returns it (only the fields used)."""
     return {
         "number": number,
@@ -15,8 +18,13 @@ def issue(number, state="open", labels=(), reason=None, title=None, who="MEMBER"
         "state_reason": reason,
         "title": title or f"Issue {number}",
         "labels": [{"name": n} for n in labels],
-        "author_association": who,
+        "user": {"login": who},
     }
+
+
+def role(who):
+    """The permission lookup for a person, as GitHub answers it."""
+    return f"repos/o/r/collaborators/{who}/permission"
 
 
 def pr_order(number, status, state="open"):
@@ -27,27 +35,53 @@ DONE = issue(2, state="closed", reason="completed")
 DROPPED = issue(7, state="closed", reason="not_planned", title="Old idea")
 
 
+class FakeGitHub:
+    def __init__(self, answers):
+        self.answers = answers
+        self.calls = []
+
+    def __call__(self, method, path, payload=None):
+        self.calls.append((method, path, payload))
+        if method == "GET":
+            if path not in self.answers:
+                raise subprocess.CalledProcessError(
+                    1, ["gh", "api", path], stderr="gh: Not Found (HTTP 404)"
+                )
+            return self.answers[path]
+        return {}
+
+    def writes(self):
+        return [(m, p) for m, p, _ in self.calls if m != "GET"]
+
+
 # Which issues count as a pause
 
 
-def test_an_open_pause_issue_from_someone_in_the_repo_counts():
-    for who in ("OWNER", "MEMBER", "COLLABORATOR"):
-        assert pause.counts(issue(40, labels=(PAUSE,), who=who))
+def test_people_who_can_label_issues_can_pause(monkeypatch):
+    for name in ("admin", "maintain", "write", "triage"):
+        fake = FakeGitHub({role("dana"): {"role_name": name}})
+        monkeypatch.setattr(pause, "gh_api", fake)
+        assert pause.counts("o/r", issue(40, labels=(PAUSE,)))
 
 
-def test_a_pause_issue_from_outside_the_repo_does_not_count():
-    assert not pause.counts(issue(40, labels=(PAUSE,), who="NONE"))
-    assert not pause.counts(issue(40, labels=(PAUSE,), who="CONTRIBUTOR"))
+def test_a_reader_or_a_stranger_cannot_pause(monkeypatch):
+    fake = FakeGitHub({role("dana"): {"role_name": "read"}})
+    monkeypatch.setattr(pause, "gh_api", fake)
+    assert not pause.counts("o/r", issue(40, labels=(PAUSE,)))
+    # GitHub answers 404 for someone who is not a collaborator at all.
+    fake = FakeGitHub({})
+    monkeypatch.setattr(pause, "gh_api", fake)
+    assert not pause.counts("o/r", issue(40, labels=(PAUSE,), who="stranger"))
 
 
-def test_a_closed_pause_issue_or_another_issue_does_not_count():
-    assert not pause.counts(issue(40, state="closed", labels=(PAUSE,)))
-    assert not pause.counts(issue(40, labels=(TYPE,)))
+def test_a_closed_pause_issue_or_another_issue_is_not_a_pause():
+    assert not pause.is_pause(issue(40, state="closed", labels=(PAUSE,)))
+    assert not pause.is_pause(issue(40, labels=(TYPE,)))
 
 
-def test_a_pull_request_with_the_label_does_not_count():
+def test_a_pull_request_with_the_label_is_not_a_pause():
     pull = issue(40, labels=(PAUSE,)) | {"pull_request": {}}
-    assert not pause.counts(pull)
+    assert not pause.is_pause(pull)
 
 
 def test_only_dependencies_closed_as_not_planned_are_dropped():
@@ -105,21 +139,6 @@ def test_the_dead_links_comment_lists_each_pr_order_and_what_to_do():
 # Running against made-up GitHub answers
 
 
-class FakeGitHub:
-    def __init__(self, answers):
-        self.answers = answers
-        self.calls = []
-
-    def __call__(self, method, path, payload=None):
-        self.calls.append((method, path, payload))
-        if method == "GET":
-            return self.answers[path]
-        return {}
-
-    def writes(self):
-        return [(m, p) for m, p, _ in self.calls if m != "GET"]
-
-
 PAUSES = f"repos/o/r/issues?labels={PAUSE.replace(':', '%3A')}&state=open"
 PAUSES += "&sort=created&direction=asc&per_page=100"
 PR_ORDERS = f"repos/o/r/issues?labels={TYPE.replace(':', '%3A')}&state=open"
@@ -146,6 +165,7 @@ def test_pause_started_comments_once_on_each_open_build_pr(monkeypatch):
         monkeypatch,
         {
             "repos/o/r/issues/40": the_pause,
+            role("dana"): {"role_name": "admin"},
             "repos/o/r/pulls?state=open&per_page=100": [
                 {"number": 11, "head": {"ref": "cc/pr-order-3"}},
                 {"number": 12, "head": {"ref": "claude/docs"}},
@@ -166,7 +186,8 @@ def test_pause_started_comments_once_on_each_open_build_pr(monkeypatch):
 
 def test_a_pause_from_outside_the_repo_changes_nothing(monkeypatch):
     fake, _ = run(
-        monkeypatch, {"repos/o/r/issues/40": issue(40, labels=(PAUSE,), who="NONE")}
+        monkeypatch,
+        {"repos/o/r/issues/40": issue(40, labels=(PAUSE,), who="stranger")},
     )
     pause.started("o/r", 40)
     assert fake.writes() == []
@@ -174,7 +195,11 @@ def test_a_pause_from_outside_the_repo_changes_nothing(monkeypatch):
 
 def test_closing_one_of_two_pauses_does_not_restart(monkeypatch):
     fake, labels = run(
-        monkeypatch, {PAUSES: [issue(41, labels=(PAUSE,), title="Holiday")]}
+        monkeypatch,
+        {
+            PAUSES: [issue(41, labels=(PAUSE,), title="Holiday")],
+            role("dana"): {"role_name": "write"},
+        },
     )
     assert pause.ended("o/r", 40) == ["Still paused by #41 (Holiday)."]
     assert labels == []
@@ -229,3 +254,12 @@ def test_a_restart_with_nothing_due_says_so(monkeypatch):
         "The build restarts. No PR Order is due to start now."
     ]
     assert labels == []
+
+
+def test_a_failed_permission_lookup_is_not_taken_as_no_pause(monkeypatch):
+    def broken(method, path, payload=None):
+        raise subprocess.CalledProcessError(1, [], stderr="gh: Forbidden (HTTP 403)")
+
+    monkeypatch.setattr(pause, "gh_api", broken)
+    with pytest.raises(subprocess.CalledProcessError):
+        pause.can_label("o/r", "dana")

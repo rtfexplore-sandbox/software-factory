@@ -1,8 +1,9 @@
 """The pause switch and the restart.
 
 A pause is an open issue labelled sf:type:pause (the "Pause the build" form
-adds the label), opened by someone in the repo: its owner, a member of its
-organization, or a collaborator. While any such issue is open:
+adds the label), opened by someone who can label issues in the repo (triage,
+write, maintain or admin role): the same people who can press the go-button.
+While any such issue is open:
 
   - the go-button check (check_pr_order.py) starts no build. It says so on the
     PR Order and leaves its status label as it is;
@@ -25,6 +26,7 @@ Standard library only, so it runs before anything is installed.
 """
 
 import os
+import subprocess
 import sys
 from urllib.parse import quote
 
@@ -35,23 +37,40 @@ PR_ORDER_LABEL = "sf:type:pr-order"
 READY_LABEL = STATUS_PREFIX + "ready"
 WAITING_LABEL = STATUS_PREFIX + "waiting"
 BUILD_BRANCH_PREFIX = "cc/pr-order-"
-# GitHub's author_association values for people in the repo. A pause issue
+# Repo roles that can add labels, so can press the go-button. A pause issue
 # from anyone else (for example a stranger on a public repo) doesn't count.
-MEMBERS = {"OWNER", "MEMBER", "COLLABORATOR"}
+# The issue's author_association can't be used: an App sees a person whose
+# organization membership is private as CONTRIBUTOR, not MEMBER.
+ROLES = {"admin", "maintain", "write", "triage"}
 
 
 # Reading the state of things
 
 
-def counts(issue: dict) -> bool:
-    """Whether this issue is an open pause from someone in the repo."""
+def is_pause(issue: dict) -> bool:
+    """Whether this is an open pause issue (who opened it is checked apart)."""
     labels = {label["name"] for label in issue["labels"]}
     return (
         issue["state"] == "open"
         and "pull_request" not in issue
         and PAUSE_LABEL in labels
-        and issue.get("author_association") in MEMBERS
     )
+
+
+def can_label(repo: str, login: str) -> bool:
+    """Whether this person has a repo role that can add labels."""
+    try:
+        answer = gh_api("GET", f"repos/{repo}/collaborators/{quote(login)}/permission")
+    except subprocess.CalledProcessError as error:
+        if "HTTP 404" in (error.stderr or ""):
+            return False  # not a collaborator at all
+        raise  # anything else: fail loudly rather than ignore a pause
+    return answer.get("role_name") in ROLES
+
+
+def counts(repo: str, issue: dict) -> bool:
+    """Whether this issue is an open pause from someone who can label issues."""
+    return is_pause(issue) and can_label(repo, issue["user"]["login"])
 
 
 def open_pauses(repo: str) -> list[dict]:
@@ -61,7 +80,7 @@ def open_pauses(repo: str) -> list[dict]:
         f"repos/{repo}/issues?labels={quote(PAUSE_LABEL)}&state=open"
         "&sort=created&direction=asc&per_page=100",
     )
-    return [issue for issue in found if counts(issue)]
+    return [issue for issue in found if counts(repo, issue)]
 
 
 def dropped(dependencies: list[dict]) -> list[dict]:
@@ -109,7 +128,7 @@ def paused_pr_comment(pause: dict) -> str:
 def started(repo: str, number: int) -> list[str]:
     """Comment once on every open build PR. Returns what was done, line by line."""
     pause = gh_api("GET", f"repos/{repo}/issues/{number}")
-    if not counts(pause):
+    if not counts(repo, pause):
         return [f"#{number} is not an open pause from someone in the repo: no change."]
     pulls = gh_api("GET", f"repos/{repo}/pulls?state=open&per_page=100")
     done = []
