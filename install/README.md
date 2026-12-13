@@ -6,9 +6,33 @@ You need:
 
 - A GitHub account. The repository can be under your personal account or an organization where you are an owner.
 - A Claude Pro or Max subscription, for the token the factory's coding agent signs in with.
-- A terminal (Mac, Linux, or Windows with WSL) with `git`, the GitHub CLI `gh` ([install it](https://cli.github.com)) and Claude Code ([install it](https://code.claude.com/docs/en/setup)).
+- Somewhere to run a few commands: a Codespace in your browser, or your own terminal. See "Where you run the commands" below.
 
-Steps 1 to 3 are clicks on github.com. Step 4 is the terminal. Your secrets are pasted into GitHub by you in step 3 and never pass through the factory's scripts.
+Steps 1 and 2 are clicks on github.com. Steps 3 and 4 run a few commands. Your secrets are pasted into GitHub by you in step 3 and never pass through the factory's scripts.
+
+## Where you run the commands
+
+Pick one. Both run the same commands; the steps below say when a step differs.
+
+**A Codespace, in your browser (no laptop setup).** A Codespace is a computer in the cloud that GitHub opens in a browser tab, with a terminal. This one comes with `git`, `gh` and Claude Code already installed. A personal GitHub account's free monthly Codespaces hours cover it many times over.
+
+1. Open [a new install Codespace](https://codespaces.new/rtfexplore-sandbox/software-factory?quickstart=1) and click **Create new codespace**. It takes a minute or two to start.
+2. When the editor opens, find the **Terminal** panel at the bottom (if it isn't there, open the menu ☰ > **Terminal** > **New Terminal**).
+3. Run these two commands in it. The first stops the Codespace's built-in GitHub sign-in, which can reach only the software-factory repository, from getting in the way of yours. The second moves to your home folder, where the steps below put their files.
+
+   ```
+   unset GITHUB_TOKEN
+   ```
+
+   ```
+   cd ~
+   ```
+
+4. Keep the tab open until step 6. If you open a new terminal, run both commands again.
+
+When you've finished step 6, delete the Codespace: open [your Codespaces](https://github.com/codespaces), click **⋯** beside it, then **Delete**. That also deletes the GitHub sign-in you made inside it.
+
+**Your own terminal.** Mac, Linux, or Windows with WSL, with `git`, the GitHub CLI `gh` ([install it](https://cli.github.com)) and Claude Code ([install it](https://code.claude.com/docs/en/setup)).
 
 ## 1. Create the repository
 
@@ -33,13 +57,13 @@ The factory's automation acts as a GitHub App that you own, so its pull requests
 
 ## 3. Add the three secrets
 
-First make the Claude token. In a terminal, run:
+First make the Claude token. In the Codespace or your terminal, run:
 
 ```
 claude setup-token
 ```
 
-It opens a browser to sign in to Claude, then prints a token. Copy it.
+It opens a browser to sign in to Claude, then prints a token. Copy it. In a Codespace no browser opens by itself: open the link it prints, sign in, and paste the code the page shows back into the terminal.
 
 Then, on GitHub, open your repository's **Settings > Secrets and variables > Actions** and click **New repository secret** three times:
 
@@ -53,13 +77,15 @@ Now delete the `.pem` file from your computer.
 
 ## 4. Run the install script
 
-In a terminal, run these one at a time.
+In the Codespace or your terminal, run these one at a time.
 
 Sign in to GitHub, if you haven't already:
 
 ```
 gh auth login
 ```
+
+Choose **GitHub.com**, then **HTTPS**, then **Login with a web browser**. It prints a one-time code: copy it, press Enter, and enter the code on the page that opens (in a Codespace, open https://github.com/login/device yourself).
 
 Let that sign-in add workflow files. GitHub refuses any change to `.github/workflows/` without this:
 
@@ -90,8 +116,9 @@ It prints what it does, step by step:
 1. Creates the factory's labels.
 2. Opens a pull request, "Set up the Software Factory", that adds the factory's files, pinned to the version you copied.
 3. Imports two rulesets: `sf-protect-main` (changes reach `main` only through a reviewed pull request with the checks green) and `sf-agent-branches` (the App may write only to `cc/` branches).
-4. On a public repository, turns on the free security settings: private vulnerability reporting, Dependabot alerts and security updates, secret scanning with push protection, and CodeQL.
-5. Runs the check, `sf-check`.
+4. Lets only collaborators open pull requests, and makes every outside contributor's pull request wait for your approval before it runs any workflow. The factory trusts only people with a role on the repository; these two settings keep everyone else out of the way.
+5. On a public repository, turns on the free security settings: private vulnerability reporting, Dependabot alerts and security updates, secret scanning with push protection, and CodeQL.
+6. Runs the check, `sf-check`.
 
 You can run it again at any time. Anything already in place is left as it is.
 
@@ -113,7 +140,8 @@ Every line should start with `ok`. A `MISSING` line says what to do. A `?` line 
 ## Working with other people
 
 - **On your own:** nothing to do. The rulesets let the repository's admins merge their own pull requests, such as an Input Document change, without a second person's approval. The App's pull requests you approve in the normal way.
-- **With one colleague:** invite them to the repository with the **Admin** role. They are covered by the same rule.
+- **With one colleague, in an organization:** invite them to the repository with the **Admin** role. They are covered by the same rule.
+- **With one colleague, on a personal account:** invite them in **Settings > Collaborators**. A personal account's repository has only two roles, owner and collaborator, so they can't be an admin. The factory still trusts them (a collaborator can write), but their own pull requests need your approval to merge, and yours need theirs or the bypass.
 - **With a team:** in an organization, run the install with `--bypass-team TEAM`, where TEAM is the team's short name from its URL. The team can then merge without a second approval, without being admins.
 
 ## Moving to a new factory version

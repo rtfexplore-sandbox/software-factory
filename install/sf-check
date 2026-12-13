@@ -180,6 +180,27 @@ else
   unknown "GitHub App: your gh sign-in can't see which Apps are installed. The first build will show it: the App comments on the PR Order."
 fi
 
+# Who can open pull requests and run workflows (any visibility).
+settings_fix="Run: install/sf-install --repo $repo"
+if [ "$(gh api "repos/$repo" --jq '.pull_request_creation_policy' 2>/dev/null || true)" = "collaborators_only" ]; then
+  ok "Pull requests from collaborators only"
+else
+  missing "Pull requests from collaborators only is off" \
+    "$settings_fix (or Settings > General > Features > Pull requests: collaborators only)"
+fi
+approval_label="Approval for every outside contributor's workflow runs"
+if policy="$(gh api "repos/$repo/actions/permissions/fork-pr-contributor-approval" \
+  --jq '.approval_policy' 2>/dev/null)"; then
+  if [ "$policy" = "all_external_contributors" ]; then
+    ok "$approval_label"
+  else
+    missing "$approval_label is off (it is: $policy)" \
+      "$settings_fix (or Settings > Actions > General > Approval for running fork pull request workflows: all external contributors)"
+  fi
+else
+  unknown "$approval_label: your gh sign-in can't read this setting (an admin's can)"
+fi
+
 # Free security settings (public repositories).
 if [ "$visibility" = "public" ]; then
   status() { gh api "repos/$repo" --jq "$1" 2>/dev/null || true; }
