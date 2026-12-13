@@ -64,6 +64,27 @@ def load_commits(work: Path, branch: str) -> tuple[str, list[str], list[str]]:
     return head, commits, [path for path in changed if path]
 
 
+def show(commit: str, path: str) -> str:
+    """A file's text at a commit, or "" if it isn't there."""
+    try:
+        return git("show", f"{commit}:{path}")
+    except subprocess.CalledProcessError:
+        return ""
+
+
+def lock_notice_for(head: str, changed: list[str]) -> str:
+    """The PR body's lock-file warning, listing uv.lock's package changes."""
+    files = build_result.lock_files(changed)
+    if not files:
+        return ""
+    base = git("merge-base", "origin/main", head)
+    packages = []
+    for path in files:
+        if path.endswith("uv.lock"):
+            packages += build_result.lock_changes(show(base, path), show(head, path))
+    return build_result.lock_notice(files, packages)
+
+
 def run_minutes(meta: dict | None) -> float | None:
     """The agent's minutes, or None when it never ran."""
     duration_ms = (meta or {}).get("duration_ms") or 0
@@ -142,7 +163,11 @@ def main() -> int:
                     "head": branch,
                     "base": "main",
                     "body": build_result.pr_body(
-                        result["pr_body"], issue, facts, findings_issue_number
+                        result["pr_body"],
+                        issue,
+                        facts,
+                        findings_issue_number,
+                        lock_notice_for(head, changed),
                     ),
                 },
             )

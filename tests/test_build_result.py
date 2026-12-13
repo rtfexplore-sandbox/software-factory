@@ -11,6 +11,9 @@ from build_result import (
     decide,
     factory_branch,
     findings_issue,
+    lock_changes,
+    lock_files,
+    lock_notice,
     pr_body,
     validate,
 )
@@ -296,3 +299,84 @@ def test_a_bad_token_says_claude_did_not_start():
     decision = decide(**facts_of_run(meta=meta, result=None))
     assert decision.reason == "agent_crashed"
     assert decision.detail == "Claude Code did not start: The secret is empty."
+
+
+# Lock files: a build PR that changes one says so at the top of its body
+
+
+OLD_LOCK = """version = 1
+
+[[package]]
+name = "click"
+version = "8.1.7"
+
+[[package]]
+name = "colorama"
+version = "0.4.6"
+
+[[package]]
+name = "mymem"
+version = "0.1.0"
+source = { editable = "." }
+"""
+
+NEW_LOCK = """version = 1
+
+[[package]]
+name = "click"
+version = "8.2.0"
+
+[[package]]
+name = "mymem"
+version = "0.1.0"
+source = { editable = "." }
+
+[[package]]
+name = "rich"
+version = "14.0.0"
+"""
+
+
+def test_lock_changes_lists_added_removed_and_changed_packages():
+    assert lock_changes(OLD_LOCK, NEW_LOCK) == [
+        "`click` 8.1.7 → 8.2.0",
+        "`colorama` 0.4.6 removed",
+        "`rich` 14.0.0 added",
+    ]
+
+
+def test_lock_changes_from_nothing_lists_every_package_as_added():
+    assert lock_changes("", OLD_LOCK) == [
+        "`click` 8.1.7 added",
+        "`colorama` 0.4.6 added",
+        "`mymem` 0.1.0 added",
+    ]
+
+
+def test_lock_notice_names_the_files_and_the_packages():
+    notice = lock_notice(["uv.lock"], ["`click` 8.1.7 → 8.2.0"])
+    assert notice.startswith(
+        "> [!WARNING]\n> **This PR changes a lock file:** `uv.lock`."
+    )
+    assert "> - `click` 8.1.7 → 8.2.0" in notice
+
+
+def test_lock_notice_without_package_details_still_names_the_file():
+    notice = lock_notice(["web/package-lock.json"], [])
+    assert "`web/package-lock.json`" in notice
+    assert "> - " not in notice
+
+
+def test_no_lock_file_changed_means_no_notice():
+    assert lock_notice([], []) == ""
+
+
+def test_lock_files_picks_lock_files_anywhere_in_the_repo():
+    changed = ["src/cli.py", "uv.lock", "web/package-lock.json", "unlock.py"]
+    assert lock_files(changed) == ["uv.lock", "web/package-lock.json"]
+
+
+def test_pr_body_puts_the_lock_notice_first():
+    notice = lock_notice(["uv.lock"], [])
+    body = pr_body(READY["pr_body"], 24, {}, None, notice)
+    assert body.startswith(notice + "\n\nCloses #24")

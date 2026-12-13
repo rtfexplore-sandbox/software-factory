@@ -14,7 +14,9 @@ A finding: document, scenario, gap (what the document leaves unsaid),
 choice (what the builder did).
 """
 
+import tomllib
 from dataclasses import dataclass, field
+from pathlib import PurePosixPath
 
 from github_api import STATUS_PREFIX
 
@@ -242,10 +244,92 @@ def build_record(facts: dict) -> str:
     return "\n".join(lines)
 
 
-def pr_body(agent_body: str, issue_number: int, facts: dict, findings_issue) -> str:
+# Lock files record the exact version of every package, indirect ones included.
+# A build PR that changes one says so first, so the change always reaches the
+# reviewer, even when only an indirect package moved.
+LOCK_FILE_NAMES = {
+    "uv.lock",
+    "poetry.lock",
+    "pdm.lock",
+    "Pipfile.lock",
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "bun.lock",
+    "Cargo.lock",
+    "go.sum",
+    "Gemfile.lock",
+    "composer.lock",
+}
+
+
+def lock_files(changed_files: list[str]) -> list[str]:
+    """The changed files that are lock files, anywhere in the repo."""
+    return [
+        path for path in changed_files if PurePosixPath(path).name in LOCK_FILE_NAMES
+    ]
+
+
+def _uv_packages(text: str) -> dict[str, str]:
+    """Package name -> version in a uv.lock. Empty for an empty or broken file."""
+    try:
+        data = tomllib.loads(text) if text.strip() else {}
+    except tomllib.TOMLDecodeError:
+        return {}
+    return {
+        p["name"]: str(p.get("version", "?"))
+        for p in data.get("package", [])
+        if "name" in p
+    }
+
+
+def lock_changes(old_text: str, new_text: str) -> list[str]:
+    """One line per package added, removed or changed between two uv.lock files."""
+    old, new = _uv_packages(old_text), _uv_packages(new_text)
+    lines = []
+    for name in sorted(old.keys() | new.keys()):
+        before, after = old.get(name), new.get(name)
+        if before == after:
+            continue
+        if before is None:
+            lines.append(f"`{name}` {after} added")
+        elif after is None:
+            lines.append(f"`{name}` {before} removed")
+        else:
+            lines.append(f"`{name}` {before} → {after}")
+    return lines
+
+
+def lock_notice(files: list[str], package_lines: list[str]) -> str:
+    """A warning block for the top of the PR body, or "" if no lock file changed."""
+    if not files:
+        return ""
+    named = ", ".join(f"`{f}`" for f in files)
+    lines = [
+        "> [!WARNING]",
+        f"> **This PR changes a lock file:** {named}. Check every package below is"
+        " one you expect. A package that another package pulls in is not named in"
+        " the Input Documents, so no other check looks at it.",
+    ]
+    if package_lines:
+        lines.append(">")
+        lines += [f"> - {line}" for line in package_lines]
+    return "\n".join(lines)
+
+
+def pr_body(
+    agent_body: str,
+    issue_number: int,
+    facts: dict,
+    findings_issue,
+    notice: str = "",
+) -> str:
     body = agent_body.rstrip()
     if f"Closes #{issue_number}" not in body:
         body = f"Closes #{issue_number}\n\n{body}"
+    if notice:
+        body = f"{notice}\n\n{body}"
     parts = [body, "---", "Opened by the Software Factory's build run."]
     if findings_issue:
         parts.append(f"Findings about the Input Documents: #{findings_issue}")
