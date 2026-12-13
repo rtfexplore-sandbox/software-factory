@@ -33,6 +33,6 @@ The workflow files here call the factory at `@main`. That is only a placeholder:
 Each file is a GitHub ruleset, in the format that Settings → Rules → Rulesets → "Import a ruleset" and the rulesets API take.
 
 - `sf-protect-main.json`: changes reach `main` only through a squash-merged PR with one approval and the required checks green (`sf / tests`, `sf / lint`, `sf / secret-scan` and `sf / dependency-review`, from the factory's `pr-checks.yml`). The repository's admins bypass it for pull requests only, so someone working alone can merge their own PR.
-- `sf-agent-branches.json`: every branch except `cc/…`, `claude/…` and `dependabot/…` is locked, so the factory's App can write only to `cc/` branches. The repository's admins bypass it, so the human can still merge. (The admin role's id, 5, is from community sources, not GitHub's docs: the first install confirms it.)
+- `sf-agent-branches.json`: every branch except `cc/…`, `claude/…` and `dependabot/…` is locked, so the factory's App can write only to `cc/` branches. The repository's admins bypass it, so the human can still merge. (The admin role's id is 5. It comes from community sources, not GitHub's docs, and GitHub accepted it on mymem's install on 11 December 2026.)
 
 Still by hand on purpose: adding the secrets, and writing the project's own Input Documents.
