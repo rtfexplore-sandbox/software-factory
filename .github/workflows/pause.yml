@@ -1,0 +1,70 @@
+# Pause: the pause switch and the restart.
+#
+# A project calls this from its own "SF pause" workflow when an issue labelled
+# sf:type:pause (the "Pause the build" form) is opened or closed. As the App,
+# scripts/pause.py does one of two things:
+#   started  the pause issue was opened: comment once on every open build PR
+#            (branch cc/pr-order-N) that the build is paused. Merging is not
+#            blocked. The go-button check and the cascade see the open pause
+#            issue for themselves and start no build while it is open.
+#   ended    the pause issue was closed: if no other pause is open, restart.
+#            If an open PR Order still depends on an issue closed as not
+#            planned, reopen the pause issue and list them instead. Otherwise
+#            press the go-button again for every PR Order that is due (ready,
+#            or waiting with every dependency closed).
+# Only a pause issue from someone in the repo (owner, organization member or
+# collaborator) counts.
+
+name: Pause
+
+on:
+  workflow_call:
+    inputs:
+      issue-number:
+        description: The pause issue's number in the calling repo.
+        required: true
+        type: number
+      event:
+        description: started (the pause issue was opened) or ended (closed).
+        required: true
+        type: string
+    secrets:
+      SF_APP_CLIENT_ID:
+        required: true
+      SF_APP_PRIVATE_KEY:
+        required: true
+
+# Nothing from the built-in token. The App token does the GitHub work.
+permissions: {}
+
+jobs:
+  pause:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the factory's scripts (same commit as this workflow)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: factory
+          persist-credentials: false
+
+      # The App's labels trigger workflows (the built-in token's would not),
+      # which is what lets the restart start builds.
+      - name: Make the App's token (issues and pull request comments)
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.SF_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SF_APP_PRIVATE_KEY }}
+          permission-issues: write
+          permission-pull-requests: write
+
+      - name: Pause started or ended
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          ISSUE_NUMBER: ${{ inputs.issue-number }}
+          EVENT: ${{ inputs.event }}
+        run: |
+          python3 "$GITHUB_WORKSPACE/factory/scripts/pause.py" "$EVENT" "$ISSUE_NUMBER" \
+            | tee --append "$GITHUB_STEP_SUMMARY"

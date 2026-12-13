@@ -17,6 +17,12 @@ Order), this script looks at every issue that depends on the closed one:
                                        closing it as completed lets them go on.
   anything else                     -> left alone.
 
+Two things hold a PR Order back even when nothing open blocks it:
+  - a dependency closed as not planned: the PR Order gets a comment asking a
+    person to fix the link, and is not started;
+  - an open pause issue (see pause.py): a waiting PR Order gets a comment and
+    stays waiting; closing the last pause issue starts it.
+
 An issue closed as not planned starts nothing. This is a plain script, not an
 agent, so the same closed issue always starts the same PR Orders.
 
@@ -29,6 +35,7 @@ import os
 import sys
 
 from github_api import STATUS_PREFIX, gh_api, set_status
+from pause import dropped, named, open_pauses, paused_message
 
 TYPE_PREFIX = "sf:type:"
 TYPE_LABEL = TYPE_PREFIX + "pr-order"
@@ -37,10 +44,15 @@ WAITING_LABEL = STATUS_PREFIX + "waiting"
 DRAFT_LABEL = STATUS_PREFIX + "draft"
 
 
-def plan(closed: dict, dependents: list[tuple[dict, list[dict]]]) -> list[tuple]:
+def plan(
+    closed: dict,
+    dependents: list[tuple[dict, list[dict]]],
+    pauses: list[dict] | None = None,
+) -> list[tuple]:
     """What to do for each issue that depends on the closed one.
 
     dependents: each dependent issue with every issue it depends on.
+    pauses: the open pause issues that count (none: the build is running).
     Returns (action, issue number, comment) with action "start" or "note".
     """
     if closed.get("state_reason") != "completed":
@@ -66,7 +78,29 @@ def plan(closed: dict, dependents: list[tuple[dict, list[dict]]]) -> list[tuple]
             continue
         if TYPE_LABEL not in labels:
             continue
-        if WAITING_LABEL in labels:
+        lost = dropped(dependencies)
+        if lost and (WAITING_LABEL in labels or DRAFT_LABEL in labels):
+            actions.append(
+                (
+                    "note",
+                    issue["number"],
+                    f"{done}, but this PR Order also depends on {named(lost)}, "
+                    "closed as not planned, so it does not start. Remove that "
+                    "link, or link it to the work that replaces it, then add the "
+                    f"`{READY_LABEL}` label again.",
+                )
+            )
+            continue
+        if WAITING_LABEL in labels and pauses:
+            actions.append(
+                (
+                    "note",
+                    issue["number"],
+                    f"{done}. {paused_message(pauses)} This PR Order stays "
+                    "waiting and starts by itself when every pause issue is closed.",
+                )
+            )
+        elif WAITING_LABEL in labels:
             actions.append(
                 ("start", issue["number"], f"{done}, so this PR Order starts now.")
             )
@@ -105,7 +139,8 @@ def main(argv: list[str]) -> int:
         )
         for issue in dependents_found
     ]
-    actions = plan(closed, dependents)
+    pauses = open_pauses(repo) if dependents else []
+    actions = plan(closed, dependents, pauses)
     for action, issue, body in actions:
         comment(repo, issue, body)
         if action == "start":

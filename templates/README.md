@@ -10,9 +10,10 @@ Copy the whole folder into the root of the new repository. After that the projec
 |---|---|
 | `.github/workflows/sf-build-pr.yml` | The go button: the ready label calls the factory's `build-pr.yml` |
 | `.github/workflows/sf-issue-closed.yml` | When an issue closes: takes a PR Order's status label off, and starts the PR Orders that were waiting on it (the cascade) |
+| `.github/workflows/sf-pause.yml` | The pause switch: an open "Pause the build" issue stops new builds; closing the last one restarts the build |
 | `.github/workflows/sf-pr-checks.yml` | The PR checks: calls the factory's `pr-checks.yml`, which runs `scripts/test`, `scripts/lint`, a secret scan and a dependency review |
 | `.github/sf-labels.yml` | The factory's labels, created by setup |
-| `.github/ISSUE_TEMPLATE/` | The PR Order and Input Document change forms |
+| `.github/ISSUE_TEMPLATE/` | The PR Order, Input Document change and "Pause the build" forms |
 | `.github/pull_request_template.md` | The sections every PR fills in |
 | `.github/dependabot.yml` | Weekly updates for GitHub Actions. Add the project's own package ecosystem |
 | `.claude/settings.json` | Claude Code may not read `.env` files, merge PRs or push to `main`. Under `allow`, list the project's own tool commands the build agent may run, such as `"Bash(uv run *)"` or `"Bash(npm test *)"`; the factory itself allows only `scripts/*`, git and file tools |

@@ -1,0 +1,44 @@
+# The pause switch: open a "Pause the build" issue to stop new builds, close
+# it to restart.
+#
+# Runs when an issue labelled sf:type:pause is opened (or gets the label) and
+# when it is closed. It calls pause.yml in software-factory, as the factory's
+# App:
+#   opened  open build PRs get a comment that the build is paused. While the
+#           issue is open, the go-button check and the cascade start no build;
+#           builds already running finish. Merging is not blocked.
+#   closed  if no other pause issue is open, the build restarts: every PR
+#           Order that is due is started. If an open PR Order still depends on
+#           an issue closed as not planned, the pause issue is reopened with
+#           the list instead.
+# Only a pause issue from someone in the repo counts.
+
+name: SF pause
+
+# The title each run gets in the Actions list, for example "#40: pause opened".
+run-name: "#${{ github.event.issue.number }}: pause ${{ github.event.action }}"
+
+on:
+  issues:
+    types: [opened, labeled, closed]
+
+# Nothing by default. The factory's workflow uses the App's token.
+permissions: {}
+
+jobs:
+  pause:
+    if: >-
+      contains(github.event.issue.labels.*.name, 'sf:type:pause')
+      && (github.event.action != 'labeled' || github.event.label.name == 'sf:type:pause')
+    # One at a time, so two pause issues closed together restart only once.
+    concurrency:
+      group: sf-pause
+      cancel-in-progress: false
+    uses: rtfexplore-sandbox/software-factory/.github/workflows/pause.yml@main
+    permissions: {}
+    with:
+      issue-number: ${{ github.event.issue.number }}
+      event: ${{ github.event.action == 'closed' && 'ended' || 'started' }}
+    secrets:
+      SF_APP_CLIENT_ID: ${{ secrets.SF_APP_CLIENT_ID }}
+      SF_APP_PRIVATE_KEY: ${{ secrets.SF_APP_PRIVATE_KEY }}

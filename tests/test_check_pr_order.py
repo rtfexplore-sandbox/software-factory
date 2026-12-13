@@ -11,8 +11,13 @@ def issue(state="open", labels=(TYPE, READY)):
     return {"number": 21, "state": state, "labels": [{"name": n} for n in labels]}
 
 
-def dependency(number, state):
-    return {"number": number, "state": state, "title": f"Issue {number}"}
+def dependency(number, state, reason=None):
+    return {
+        "number": number,
+        "state": state,
+        "state_reason": reason or ("completed" if state == "closed" else None),
+        "title": f"Issue {number}",
+    }
 
 
 def test_a_ready_open_pr_order_with_no_dependencies_can_be_built():
@@ -125,7 +130,7 @@ def test_the_waiting_message_for_one_dependency():
     )
 
 
-def run_main(monkeypatch, tmp_path, the_issue, dependencies):
+def run_main(monkeypatch, tmp_path, the_issue, dependencies, pauses=()):
     """Run main() against made-up GitHub answers; return (code, labels set, output)."""
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
     output = tmp_path / "output"
@@ -136,6 +141,7 @@ def run_main(monkeypatch, tmp_path, the_issue, dependencies):
 
     statuses = []
     monkeypatch.setattr(check_pr_order, "github", github)
+    monkeypatch.setattr(check_pr_order, "open_pauses", lambda repo: list(pauses))
     monkeypatch.setattr(
         check_pr_order, "set_status", lambda repo, n, label: statuses.append(label)
     )
@@ -160,5 +166,63 @@ def test_main_moves_a_ready_pr_order_with_an_open_dependency_to_waiting(
 def test_main_refuses_anything_else(monkeypatch, tmp_path):
     code, statuses, output = run_main(
         monkeypatch, tmp_path, issue(labels=(READY,)), [dependency(15, "open")]
+    )
+    assert (code, statuses, output) == (1, [], "outcome=refuse\n")
+
+
+# Dropped work: a dependency closed as not planned
+
+
+def test_a_dependency_closed_as_not_planned_stops_the_build():
+    result = check_pr_order.problems(issue(), [dependency(7, "closed", "not_planned")])
+    assert result == [
+        "`dropped_dependency`: It depends on #7 (Issue 7), which was closed as "
+        "not planned. Remove that link, or link this PR Order to the work that "
+        "replaces it."
+    ]
+
+
+def test_a_pr_order_with_dropped_work_is_refused_not_waiting():
+    dependencies = [dependency(7, "closed", "not_planned"), dependency(15, "open")]
+    assert check_pr_order.waiting_on(issue(), dependencies) == []
+
+
+def test_main_refuses_a_pr_order_with_dropped_work(monkeypatch, tmp_path):
+    code, statuses, output = run_main(
+        monkeypatch, tmp_path, issue(), [dependency(7, "closed", "not_planned")]
+    )
+    assert (code, statuses, output) == (1, [], "outcome=refuse\n")
+
+
+# Pause: an open pause issue stops every build start
+
+
+PAUSE = {"number": 40, "title": "New plan"}
+
+
+def test_main_starts_no_build_while_paused_and_keeps_the_status(
+    monkeypatch, tmp_path, capsys
+):
+    code, statuses, output = run_main(monkeypatch, tmp_path, issue(), [], [PAUSE])
+    assert (code, statuses, output) == (0, [], "outcome=paused\n")
+    assert capsys.readouterr().out.strip() == (
+        "The build for #21 did not start. The build is paused by #40 (New plan). "
+        "This PR Order keeps its status and starts by itself when every pause "
+        "issue is closed."
+    )
+
+
+def test_a_paused_pr_order_with_an_open_dependency_is_not_moved_to_waiting(
+    monkeypatch, tmp_path
+):
+    code, statuses, output = run_main(
+        monkeypatch, tmp_path, issue(), [dependency(15, "open")], [PAUSE]
+    )
+    assert (code, statuses, output) == (0, [], "outcome=paused\n")
+
+
+def test_a_refusal_is_still_a_refusal_while_paused(monkeypatch, tmp_path):
+    code, statuses, output = run_main(
+        monkeypatch, tmp_path, issue(labels=(READY,)), [], [PAUSE]
     )
     assert (code, statuses, output) == (1, [], "outcome=refuse\n")
