@@ -10,12 +10,15 @@
 # What it does, in order:
 #   1. Creates the factory's labels (templates/project/.github/sf-labels.yml).
 #   2. Opens a setup PR, branch sf-setup, adding every file from
-#      templates/project/ that the repository doesn't have yet.
+#      templates/project/ that the repository doesn't have yet. Each call to
+#      the factory in those files is pinned to this copy's release: its full
+#      commit id, with the version name in a comment.
 #   3. Imports the two rulesets in templates/rulesets/.
 #   4. Turns on the free security settings (public repositories only).
 #   5. Runs install/sf-check, the read-only check.
 set -euo pipefail
 
+factory_repo="rtfexplore-sandbox/software-factory"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 factory="$(dirname "$here")"
 project="$factory/templates/project"
@@ -91,6 +94,21 @@ owner_type="$(gh api "repos/$repo" --jq '.owner.type')"
 base_commit="$(gh api "repos/$repo/git/ref/heads/$branch" --jq '.object.sha' 2>/dev/null)" ||
   stop "$repo is empty. On GitHub, add a README to it (install/README.md, step 1), then run this again."
 
+# The factory version to pin: this copy must be a release, unchanged, and the
+# same commit GitHub has for that release's tag.
+get_release="gh repo clone $factory_repo -- --branch VERSION (install/README.md, step 4)"
+factory_commit="$(git -C "$factory" rev-parse HEAD 2>/dev/null)" ||
+  stop "$factory is not a git copy of the factory. Get one with: $get_release"
+factory_version="$(git -C "$factory" describe --tags --exact-match HEAD 2>/dev/null)" ||
+  stop "your copy of the factory is not a released version. Get one with: $get_release"
+[ -z "$(git -C "$factory" status --porcelain)" ] ||
+  stop "your copy of the factory has local changes. Get a clean one with: $get_release"
+github_commit="$(gh api "repos/$factory_repo/commits/$factory_version" --jq '.sha' 2>/dev/null)" ||
+  stop "GitHub has no factory version $factory_version in $factory_repo."
+[ "$github_commit" = "$factory_commit" ] ||
+  stop "your copy of $factory_version ($factory_commit) is not the commit GitHub has for it ($github_commit). Get a fresh one with: $get_release"
+say "Factory version: $factory_version (commit ${factory_commit:0:7})"
+
 team_id=""
 if [ -n "$team" ]; then
   [ "$owner_type" = "Organization" ] ||
@@ -163,7 +181,10 @@ else
   trap 'rm -rf "$tmp"' EXIT
   tree_fields=()
   for path in "${missing[@]}"; do
-    base64 <"$project/$path" | tr -d '\n' >"$tmp/content"
+    # Pins each call to the factory (".../workflows/NAME.yml@main") to the
+    # release's commit id, with the version name as a comment.
+    sed "s|\($factory_repo/\.github/workflows/[A-Za-z0-9_.-]*\)@main\$|\1@$factory_commit # $factory_version|" \
+      "$project/$path" | base64 | tr -d '\n' >"$tmp/content"
     blob="$(gh api --method POST "repos/$repo/git/blobs" \
       --field "content=@$tmp/content" \
       --raw-field "encoding=base64" \
@@ -191,7 +212,7 @@ else
     --silent ||
     stop "GitHub refused the setup branch. If it says 'workflow', run: gh auth refresh --scopes workflow"
 
-  body="Adds the files a project needs to run the Software Factory, copied from \`templates/project/\` in software-factory. Only files the repository didn't have are added.
+  body="Adds the files a project needs to run the Software Factory, copied from \`templates/project/\` in software-factory $factory_version. Only files the repository didn't have are added. Every call to the factory is pinned to $factory_version's commit id ($factory_commit), so the project moves to a newer factory only through a pull request: Dependabot opens one when a new version is released.
 
 After merging, fill in \`input-docs/\` and the three \`scripts/\` placeholders (\`setup\`, \`test\`, \`lint\`) for the project's language.
 

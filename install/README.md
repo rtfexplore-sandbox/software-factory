@@ -67,11 +67,17 @@ Let that sign-in add workflow files. GitHub refuses any change to `.github/workf
 gh auth refresh --scopes workflow
 ```
 
-Get the factory:
+Get the latest released version of the factory. The first command finds its name (such as `v0.1.0`), the second copies that version:
 
 ```
-gh repo clone rtfexplore-sandbox/software-factory
+gh release view --repo rtfexplore-sandbox/software-factory --json tagName --jq .tagName
 ```
+
+```
+gh repo clone rtfexplore-sandbox/software-factory -- --branch v0.1.0
+```
+
+Put the name the first command printed in place of `v0.1.0`. The install pins your repository to this version: every call to the factory names its exact commit, so a later change to the factory can't reach your builds until you accept it (see "Moving to a new factory version").
 
 Run the install, with your repository's name in place of `you/your-repo`:
 
@@ -82,7 +88,7 @@ software-factory/install/sf-install --repo you/your-repo
 It prints what it does, step by step:
 
 1. Creates the factory's labels.
-2. Opens a pull request, "Set up the Software Factory", that adds the factory's files.
+2. Opens a pull request, "Set up the Software Factory", that adds the factory's files, pinned to the version you copied.
 3. Imports two rulesets: `sf-protect-main` (changes reach `main` only through a reviewed pull request with the checks green) and `sf-agent-branches` (the App may write only to `cc/` branches).
 4. On a public repository, turns on the free security settings: private vulnerability reporting, Dependabot alerts and security updates, secret scanning with push protection, and CodeQL.
 5. Runs the check, `sf-check`.
@@ -109,6 +115,20 @@ Every line should start with `ok`. A `MISSING` line says what to do. A `?` line 
 - **On your own:** nothing to do. The rulesets let the repository's admins merge their own pull requests, such as an Input Document change, without a second person's approval. The App's pull requests you approve in the normal way.
 - **With one colleague:** invite them to the repository with the **Admin** role. They are covered by the same rule.
 - **With a team:** in an organization, run the install with `--bypass-team TEAM`, where TEAM is the team's short name from its URL. The team can then merge without a second approval, without being admins.
+
+## Moving to a new factory version
+
+Your repository calls the factory at one exact commit, written in five `uses:` lines in `.github/workflows/` with the version name in a comment:
+
+```
+uses: rtfexplore-sandbox/software-factory/.github/workflows/build-pr.yml@<40-character commit id> # v0.1.0
+```
+
+Nobody can change what that commit holds, so the factory your builds run changes only when you merge a change to those lines.
+
+- **The usual way:** when a new factory version is released, Dependabot opens one pull request, "Bump the software-factory group", that moves all five lines. Read the release notes it links to, wait for the checks, and merge it. Dependabot looks once a week; to look now, open **Insights > Dependency graph > Dependabot** and click **Check for updates** beside `.github/dependabot.yml`.
+- **By hand:** change the commit id and the comment on all five lines to the new release's, in one pull request. `install/sf-check` says `ok factory version` when all five match, and `MISSING` if one still says `@main` or two versions are mixed.
+- **In a Codespace:** after merging, run `bash .devcontainer/get-factory.sh` (or rebuild the Codespace) so `/sf:build-pr` matches too.
 
 ## What's next
 

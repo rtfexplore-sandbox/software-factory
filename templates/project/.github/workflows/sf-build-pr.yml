@@ -2,8 +2,9 @@
 #
 # Runs when a label is added to an issue. It goes on only for the ready label
 # (sf:pr-order:status:ready); any other label ends the run at once, skipped.
-# It then calls build-pr.yml in software-factory (at @main while the factory
-# is being built), passing the secrets by name (SF_APP_CLIENT_ID,
+# It then calls build-pr.yml in software-factory, at the factory version this
+# project pins (a full commit id, with the version name in a comment; setup
+# writes it, and a Dependabot PR moves it), passing the secrets by name (SF_APP_CLIENT_ID,
 # SF_APP_PRIVATE_KEY, CLAUDE_CODE_OAUTH_TOKEN), never `secrets: inherit`.
 # The factory's first job checks the issue is open, is a PR Order, still has
 # the ready label and has no open dependency, and says on the issue if it

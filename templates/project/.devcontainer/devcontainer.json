@@ -1,8 +1,9 @@
 // The Codespace recipe: what GitHub installs in a Codespace for this repository.
 // The features add Node (Claude Code needs it), the GitHub CLI and Claude Code.
-// install-tools.sh adds Gitleaks, scripts/setup turns on the git hooks, and the
-// last step fetches the Software Factory's Claude Code plugin (/sf:build-pr),
-// which CLAUDE_CODE_PLUGIN_DIRS loads into every claude session.
+// install-tools.sh adds Gitleaks, scripts/setup turns on the git hooks, and
+// get-factory.sh fetches the Software Factory's Claude Code plugin
+// (/sf:build-pr) at the version this project pins, which
+// CLAUDE_CODE_PLUGIN_DIRS loads into every claude session.
 // Change the image and add the project's own tools for its language.
 {
   "name": "project",
@@ -12,9 +13,9 @@
     "ghcr.io/devcontainers/features/github-cli:1": {},
     "ghcr.io/anthropics/devcontainer-features/claude-code:1": {}
   },
-  "postCreateCommand": "bash .devcontainer/install-tools.sh && scripts/setup && git clone --depth 1 https://github.com/rtfexplore-sandbox/software-factory.git /home/vscode/software-factory",
+  "postCreateCommand": "bash .devcontainer/install-tools.sh && scripts/setup && bash .devcontainer/get-factory.sh",
   "waitFor": "postCreateCommand",
-  // To pick up a newer factory, run: git -C /home/vscode/software-factory pull
+  // After merging a factory upgrade PR, run: bash .devcontainer/get-factory.sh
   "remoteEnv": {
     "CLAUDE_CODE_PLUGIN_DIRS": "/home/vscode/software-factory/plugin"
   },
