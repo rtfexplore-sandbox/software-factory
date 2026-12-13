@@ -29,7 +29,8 @@
 #            "build-pr-result" artifact.
 #   finish   as the App, the post-agent script (scripts/finish_build.py)
 #            judges the result, pushes the commits to cc/pr-order-N, opens
-#            the PR, opens one Input Document change issue for any findings,
+#            the PR (with a warning at the top if it changes a lock file),
+#            opens one Input Document change issue for any findings,
 #            sets the PR Order's status label and comments on it.
 #
 # Each job first checks out this factory repo, at the exact commit of this
