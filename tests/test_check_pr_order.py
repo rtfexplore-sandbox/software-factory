@@ -8,7 +8,12 @@ READY = "sf:pr-order:status:ready"
 
 def issue(state="open", labels=(TYPE, READY)):
     """An issue shaped like the GitHub REST API returns it (only the fields used)."""
-    return {"number": 21, "state": state, "labels": [{"name": n} for n in labels]}
+    return {
+        "number": 21,
+        "state": state,
+        "labels": [{"name": n} for n in labels],
+        "user": {"login": "dana"},
+    }
 
 
 def dependency(number, state, reason=None):
@@ -130,7 +135,7 @@ def test_the_waiting_message_for_one_dependency():
     )
 
 
-def run_main(monkeypatch, tmp_path, the_issue, dependencies, pauses=()):
+def run_main(monkeypatch, tmp_path, the_issue, dependencies, pauses=(), roles=None):
     """Run main() against made-up GitHub answers; return (code, labels set, output)."""
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
     output = tmp_path / "output"
@@ -142,6 +147,10 @@ def run_main(monkeypatch, tmp_path, the_issue, dependencies, pauses=()):
     statuses = []
     monkeypatch.setattr(check_pr_order, "github", github)
     monkeypatch.setattr(check_pr_order, "open_pauses", lambda repo: list(pauses))
+    trusted = {"dana"} if roles is None else roles
+    monkeypatch.setattr(
+        check_pr_order, "can_label", lambda repo, login: login in trusted
+    )
     monkeypatch.setattr(
         check_pr_order, "set_status", lambda repo, n, label: statuses.append(label)
     )
@@ -226,3 +235,30 @@ def test_a_refusal_is_still_a_refusal_while_paused(monkeypatch, tmp_path):
         monkeypatch, tmp_path, issue(labels=(READY,)), [], [PAUSE]
     )
     assert (code, statuses, output) == (1, [], "outcome=refuse\n")
+
+
+# Trust: only PR Orders opened by someone with a role on the repo are built
+
+
+UNTRUSTED = (
+    "`untrusted_author`: It was opened by @dana, who has no triage role or "
+    "above on this repo, so the factory ignores it. To build this work, someone "
+    "with a role opens a new PR Order with content they have checked."
+)
+
+
+def test_a_pr_order_opened_by_someone_without_a_role_is_not_built():
+    result = check_pr_order.problems(issue(), [], opener_trusted=False)
+    assert result == [UNTRUSTED]
+
+
+def test_main_refuses_a_pr_order_from_someone_without_a_role(
+    monkeypatch, tmp_path, capsys
+):
+    # Even with an open dependency it is refused, not moved to waiting, so the
+    # cascade never starts it later.
+    code, statuses, output = run_main(
+        monkeypatch, tmp_path, issue(), [dependency(15, "open")], roles=set()
+    )
+    assert (code, statuses, output) == (1, [], "outcome=refuse\n")
+    assert UNTRUSTED in capsys.readouterr().out

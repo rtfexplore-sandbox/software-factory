@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # One-time setup for a fresh clone or Codespace. Turns on the repo's git hooks.
 # Add what this project needs below it, such as installing its packages.
+# Install exact, locked versions of every package, indirect ones included, and
+# fail if the lock file is out of date (for uv: `uv sync --locked`), so a build
+# or a PR check never picks up a version nobody reviewed.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
