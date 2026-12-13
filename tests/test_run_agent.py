@@ -5,6 +5,8 @@ from run_agent import (
     clean_token,
     extract_result,
     github_token_names,
+    project_tools,
+    refused,
     run_meta,
     token_problem,
     unattended_prompt,
@@ -124,3 +126,54 @@ def test_claude_error_is_short_and_only_for_errors():
 def test_meta_carries_the_error():
     meta = run_meta({"is_error": True, "result": "Not logged in"}, 1, False)
     assert meta["error"] == "Not logged in"
+
+
+def test_the_projects_own_allowed_commands_are_passed_on(tmp_path):
+    # The project lists its language's commands in .claude/settings.json.
+    # They go on the command line too, so the unattended run doesn't depend
+    # on Claude Code picking the file up by itself.
+    settings = tmp_path / ".claude" / "settings.json"
+    settings.parent.mkdir()
+    settings.write_text(
+        '{"permissions": {"allow": ["Bash(uv run *)", "Bash(uv sync *)", 7],'
+        ' "deny": ["Read(./.env)"]}}'
+    )
+    assert project_tools(tmp_path) == ["Bash(uv run *)", "Bash(uv sync *)"]
+
+
+@pytest.mark.parametrize(
+    "text", [None, "not json", "[]", '{"permissions": []}', '{"permissions": {}}']
+)
+def test_no_usable_project_settings_add_nothing(tmp_path, text):
+    if text is not None:
+        (tmp_path / ".claude").mkdir()
+        (tmp_path / ".claude" / "settings.json").write_text(text)
+    assert project_tools(tmp_path) == []
+
+
+def test_project_tools_join_the_allowed_list_and_the_deny_list_stays():
+    command = build_command(
+        24, "P", "/tmp/sf", "{}", "/f/plugin", ["Bash(uv run *)", "Bash(gh *)"]
+    )
+    allowed = command[command.index("--allowedTools") + 1].split(",")
+    assert allowed[-2:] == ["Bash(uv run *)", "Bash(gh *)"]
+    # Claude Code applies the deny list over the allow list.
+    denied = command[command.index("--disallowedTools") + 1].split(",")
+    assert "Bash(gh *)" in denied
+
+
+def test_refused_commands_are_recorded_briefly():
+    output = {
+        "permission_denials": [
+            {"tool_name": "Bash", "tool_input": {"command": "uv run x " + "y" * 200}},
+            {"tool_name": "WebFetch", "tool_input": {"url": "https://a.example"}},
+            "junk",
+        ]
+    }
+    found = refused(output)
+    assert found[0].startswith("Bash: uv run x ")
+    assert len(found[0]) <= 130
+    assert found[1] == "WebFetch"
+    assert len(found) == 2
+    assert run_meta(output, 0, False)["refused"] == found
+    assert refused({}) == []

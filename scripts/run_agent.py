@@ -26,8 +26,10 @@ GITHUB_TOKEN_NAMES = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN")
 # Nothing here depends on the project's language: the agent runs the
 # project's standard scripts (scripts/setup, scripts/test, scripts/lint).
 # A project adds its own tool commands, such as "Bash(uv run *)" or
-# "Bash(npm test *)", to permissions.allow in its .claude/settings.json,
-# which Claude Code reads too. The deny list below still wins over both.
+# "Bash(npm test *)", to permissions.allow in its .claude/settings.json.
+# project_tools() reads them and they are passed on the command line with
+# these, so the unattended run never depends on Claude Code picking the file
+# up by itself. The deny list below still wins over both.
 ALLOWED_TOOLS = [
     "Read",
     "Edit",
@@ -69,6 +71,33 @@ MAX_TURNS = 150
 TIME_LIMIT_MINUTES = 40
 
 
+def project_tools(project: Path) -> list[str]:
+    """The project's own allowed commands, from its .claude/settings.json."""
+    try:
+        settings = json.loads((project / ".claude" / "settings.json").read_text())
+        allow = settings["permissions"]["allow"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    if not isinstance(allow, list):
+        return []
+    return [tool for tool in allow if isinstance(tool, str)]
+
+
+def refused(output: dict) -> list[str]:
+    """What Claude Code refused during the run, one short line each."""
+    found = []
+    for denial in output.get("permission_denials") or []:
+        if not isinstance(denial, dict):
+            continue
+        line = str(denial.get("tool_name") or "unknown tool")
+        tool_input = denial.get("tool_input")
+        command = tool_input.get("command") if isinstance(tool_input, dict) else None
+        if command:
+            line += ": " + str(command)
+        found.append(line[:130])
+    return found
+
+
 def github_token_names(env: dict) -> list[str]:
     return [name for name in GITHUB_TOKEN_NAMES if name in env]
 
@@ -107,7 +136,12 @@ def unattended_prompt(template: Path, pr_order_path: str) -> str:
 
 
 def build_command(
-    issue_number: int, prompt: str, work_dir: str, schema: str, plugin_dir: str
+    issue_number: int,
+    prompt: str,
+    work_dir: str,
+    schema: str,
+    plugin_dir: str,
+    extra_tools: list[str] = (),
 ) -> list[str]:
     return [
         "claude",
@@ -122,7 +156,7 @@ def build_command(
         "--permission-mode",
         "dontAsk",
         "--allowedTools",
-        ",".join(ALLOWED_TOOLS),
+        ",".join(ALLOWED_TOOLS + list(extra_tools)),
         "--disallowedTools",
         ",".join(DISALLOWED_TOOLS),
         "--max-turns",
@@ -151,6 +185,7 @@ def run_meta(output: dict, exit_code: int | None, timed_out: bool) -> dict:
         "num_turns": output.get("num_turns"),
         "duration_ms": output.get("duration_ms"),
         "error": claude_error(output),
+        "refused": refused(output),
     }
 
 
@@ -188,12 +223,21 @@ def main() -> int:
             ]
         )
 
+    # The agent runs in the project's folder (the job's working directory).
+    extra = project_tools(Path.cwd())
+    summarize(
+        [
+            "Project's own allowed commands: "
+            + (", ".join(extra) if extra else "none (.claude/settings.json)")
+        ]
+    )
     command = build_command(
         int(issue_number),
         unattended_prompt(agent / "unattended.md", str(work / "pr-order.json")),
         str(work),
         (agent / "result-schema.json").read_text(),
         str(agent.parent / "plugin"),
+        extra,
     )
     timed_out = False
     try:
@@ -230,6 +274,7 @@ def main() -> int:
             f"Outcome: {result.get('outcome') if result else 'none'}",
         ]
         + ([f"Claude Code said: {meta['error']}"] if meta["error"] else [])
+        + [f"Refused: {line}" for line in meta["refused"]]
     )
     if result is None:
         print("The agent ended without a structured result.")
