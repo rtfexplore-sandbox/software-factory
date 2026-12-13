@@ -13,7 +13,6 @@ A software factory built on GitHub: AI agents build from issues.
 - `agent/`: the Build PR Agent's unattended rules and the shape of its result.
 - `templates/`: what a new project starts with: files copied in once (`templates/project/`) and the rulesets setup applies (`templates/rulesets/`). See `templates/README.md`.
 - `install/`: how to set up a new repository for the factory (`install/README.md`), the install script `sf-install` and the read-only check `sf-check`. Both need only bash and `gh`; their tests use a stand-in `gh` (`tests/fake_gh.py`).
-- `.devcontainer/`: the install Codespace, a terminal in the browser with `gh` and Claude Code, for installing the factory without a laptop (`install/README.md`).
 - `release/`: how a factory version is released (`release/README.md`) and the ruleset that guards the version tags (`release/sf-protect-tags.json`). Projects call the factory at a release's exact commit, never at `main`.
 - `plugin/`: the factory as a Claude Code plugin named `sf`. Its skill `/sf:build-pr` builds one PR Order test-first. The unattended run loads it with `--plugin-dir`; a project's Codespace loads it too, so both paths use the same copy.
 

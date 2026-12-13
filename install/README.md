@@ -14,23 +14,7 @@ Steps 1 and 2 are clicks on github.com. Steps 3 and 4 run a few commands. Your s
 
 Pick one. Both run the same commands; the steps below say when a step differs.
 
-**A Codespace, in your browser (no laptop setup).** A Codespace is a computer in the cloud that GitHub opens in a browser tab, with a terminal. This one comes with `git`, `gh` and Claude Code already installed. A personal GitHub account's free monthly Codespaces hours cover it many times over.
-
-1. Open [a new install Codespace](https://codespaces.new/rtfexplore-sandbox/software-factory?quickstart=1) and click **Create new codespace**. It takes a minute or two to start.
-2. When the editor opens, find the **Terminal** panel at the bottom (if it isn't there, open the menu ☰ > **Terminal** > **New Terminal**).
-3. Run these two commands in it. The first stops the Codespace's built-in GitHub sign-in, which can reach only the software-factory repository, from getting in the way of yours. The second moves to your home folder, where the steps below put their files.
-
-   ```
-   unset GITHUB_TOKEN
-   ```
-
-   ```
-   cd ~
-   ```
-
-4. Keep the tab open until step 6. If you open a new terminal, run both commands again.
-
-When you've finished step 6, delete the Codespace: open [your Codespaces](https://github.com/codespaces), click **⋯** beside it, then **Delete**. That also deletes the GitHub sign-in you made inside it.
+**A Codespace, in your browser (no laptop setup).** A Codespace is a computer in the cloud that GitHub opens in a browser tab, with a terminal. You open one on your new repository at the end of step 1. It comes with `git` and `gh`; you add Claude Code with one command. A personal GitHub account's free monthly Codespaces hours cover it many times over.
 
 **Your own terminal.** Mac, Linux, or Windows with WSL, with `git`, the GitHub CLI `gh` ([install it](https://cli.github.com)) and Claude Code ([install it](https://code.claude.com/docs/en/setup)).
 
@@ -42,6 +26,32 @@ When you've finished step 6, delete the Codespace: open [your Codespaces](https:
 
 The README matters: the install step opens a pull request, and a pull request needs a `main` branch to go into.
 
+**If you chose the Codespace,** open it now:
+
+1. On your repository's page, click **Code**, then the **Codespaces** tab, then **Create codespace on main**. It takes a minute or two to start.
+2. When the editor opens, find the **Terminal** panel at the bottom (if it isn't there, open the menu ☰ > **Terminal** > **New Terminal**).
+3. Run these three commands in it, one at a time:
+
+   ```
+   unset GITHUB_TOKEN
+   ```
+
+   ```
+   cd ~
+   ```
+
+   ```
+   npm install --global @anthropic-ai/claude-code
+   ```
+
+   The first stops the Codespace's built-in GitHub sign-in from getting in the way of yours: it can't change your repository's settings. The second moves to your home folder, where the steps below put their files. The third installs Claude Code.
+
+4. Keep the tab open until step 6. If you open a new terminal, run the first two commands again.
+
+When you've finished step 6, delete the Codespace: open [your Codespaces](https://github.com/codespaces), click **⋯** beside it, then **Delete**. That also deletes the GitHub sign-in you made inside it.
+
+If GitHub says it "couldn't create your Codespace from your current network" (`CS_NET_01`), turn off any VPN or iCloud Private Relay, or try another network, then try again.
+
 ## 2. Create your GitHub App and install it
 
 The factory's automation acts as a GitHub App that you own, so its pull requests and comments show as your App, not as you.
@@ -52,7 +62,7 @@ The factory's automation acts as a GitHub App that you own, so its pull requests
 2. Change the name if you like (it must be unique on GitHub). Check that the page shows these repository permissions: **Contents**, **Issues** and **Pull requests**, each **Read and write**. **Webhook** is not ticked.
 3. Click **Create GitHub App**.
 4. On the App's page, copy the **Client ID**. You need it in step 3.
-5. In the left menu, open **Credentials** and click **Generate a private key**. A `.pem` file downloads. Keep it until step 3, then delete it.
+5. In the left menu, open **Credentials**, then the **Key pairs** tab, and click **New key**. A `.pem` file downloads. Keep it until step 3, then delete it.
 6. In the left menu, click **Install App**, then **Install**. Choose **Only select repositories**, pick your new repository, and click **Install**.
 
 ## 3. Add the three secrets
@@ -63,7 +73,9 @@ First make the Claude token. In the Codespace or your terminal, run:
 claude setup-token
 ```
 
-It opens a browser to sign in to Claude, then prints a token. Copy it. In a Codespace no browser opens by itself: open the link it prints, sign in, and paste the code the page shows back into the terminal.
+It opens a browser to sign in to Claude, then prints a token. Copy it.
+
+In a Codespace, ignore any page that opens by itself: it tries to reach `localhost` and fails with "This site can't be reached". Instead, copy the long URL the terminal prints just above the prompt to paste a code, open it in a new tab, click **Authorize**, and paste the code that page shows back into the terminal.
 
 Then, on GitHub, open your repository's **Settings > Secrets and variables > Actions** and click **New repository secret** three times:
 
@@ -103,7 +115,7 @@ gh release view --repo rtfexplore-sandbox/software-factory --json tagName --jq .
 gh repo clone rtfexplore-sandbox/software-factory -- --branch v0.1.0
 ```
 
-Put the name the first command printed in place of `v0.1.0`. The install pins your repository to this version: every call to the factory names its exact commit, so a later change to the factory can't reach your builds until you accept it (see "Moving to a new factory version").
+Put the name the first command printed in place of `v0.1.0`. Git then prints a note about a "detached HEAD": that is normal for a copy of a release. The install pins your repository to this version: every call to the factory names its exact commit, so a later change to the factory can't reach your builds until you accept it (see "Moving to a new factory version").
 
 Run the install, with your repository's name in place of `you/your-repo`:
 
@@ -127,7 +139,7 @@ You can run it again at any time. Anything already in place is left as it is.
 If the script said "no setup PR is needed" (the files were already there), skip this step.
 
 1. Open the pull request the script printed. Wait for its checks to go green (about a minute).
-2. Click **Merge pull request**. GitHub asks for an approval first, and you can't approve your own pull request. Tick the box to merge without waiting for the requirements (you can, as the repository's admin), then confirm.
+2. GitHub asks for an approval first, and you can't approve your own pull request. Tick **Merge without waiting for requirements to be met (bypass rules)** (you can, as the repository's admin), click **Squash and merge**, then confirm.
 
 ## 6. Check everything
 
