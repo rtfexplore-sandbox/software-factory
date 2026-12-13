@@ -93,6 +93,38 @@ def test_an_issue_closed_as_not_planned_starts_nothing():
     assert start_next.plan(cancelled, [(pr_order(3, "waiting"), [cancelled])]) == []
 
 
+# Held back: dropped work, or a pause
+
+
+def test_a_waiting_pr_order_that_also_depends_on_dropped_work_is_not_started():
+    dropped = issue(7, state="closed", reason="not_planned", title="Old idea")
+    actions = start_next.plan(DONE, [(pr_order(3, "waiting"), [DONE, dropped])])
+    assert actions == [
+        (
+            "note",
+            3,
+            "#2 (Set up) is done, but this PR Order also depends on #7 (Old idea), "
+            "closed as not planned, so it does not start. Remove that link, or "
+            "link it to the work that replaces it, then add the "
+            "`sf:pr-order:status:ready` label again.",
+        ),
+    ]
+
+
+def test_while_paused_a_free_waiting_pr_order_stays_waiting():
+    pauses = [issue(40, title="New plan")]
+    actions = start_next.plan(DONE, [(pr_order(3, "waiting"), [DONE])], pauses)
+    assert actions == [
+        (
+            "note",
+            3,
+            "#2 (Set up) is done. The build is paused by #40 (New plan). This PR "
+            "Order stays waiting and starts by itself when every pause issue is "
+            "closed.",
+        ),
+    ]
+
+
 def test_main_comments_then_sets_ready(monkeypatch, capsys):
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
     answers = {
@@ -108,6 +140,7 @@ def test_main_comments_then_sets_ready(monkeypatch, capsys):
     monkeypatch.setattr(
         start_next, "gh_api", lambda method, path, payload=None: answers[path]
     )
+    monkeypatch.setattr(start_next, "open_pauses", lambda repo: [])
     monkeypatch.setattr(
         start_next, "comment", lambda repo, n, body: done.append(("comment", n))
     )

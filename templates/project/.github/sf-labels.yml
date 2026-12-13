@@ -15,6 +15,9 @@ labels:
   - name: "sf:type:input-doc-change"
     color: "0052cc"
     description: "An Input Document needs to change"
+  - name: "sf:type:pause"
+    color: "b60205"
+    description: "While open, the factory starts no new build; close it to restart"
 
   # PR Order status (exactly one per PR Order)
   #

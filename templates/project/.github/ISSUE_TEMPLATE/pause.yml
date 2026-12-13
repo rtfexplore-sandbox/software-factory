@@ -1,0 +1,16 @@
+name: Pause the build
+description: Stop the factory starting new builds while the plan changes. Close this issue to restart.
+title: "Pause the build: "
+labels: ["sf:type:pause"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        While this issue is open, the factory starts no new build. Builds already running finish, and you can still review and merge PRs. Close this issue to restart: every PR Order that is due starts then.
+  - type: textarea
+    id: reason
+    attributes:
+      label: Why the build is paused
+      description: What is changing, so others know when it is safe to restart.
+    validations:
+      required: true

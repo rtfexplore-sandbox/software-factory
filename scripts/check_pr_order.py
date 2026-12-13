@@ -1,22 +1,26 @@
 """PR Order check: the first job of build-pr.yml, before any build starts.
 
 A build may start only if the issue is open, is a PR Order, still has the ready
-label, and every issue it depends on (GitHub's "blocked by" link) is closed.
-This is a plain script, not an agent, so the decision to start a build is
-always the same for the same issue.
+label, every issue it depends on (GitHub's "blocked by" link) is closed as
+done, and the build is not paused. This is a plain script, not an agent, so
+the decision to start a build is always the same for the same issue.
 
-One of three outcomes, written to GITHUB_OUTPUT as `outcome`:
+One of four outcomes, written to GITHUB_OUTPUT as `outcome`:
   go       the build starts.
+  paused   the PR Order could otherwise start or wait, but a pause issue is
+           open (see pause.py). The issue gets a comment and keeps its status
+           label; closing the last pause issue starts it.
   wait     the PR Order is ready and its only problem is open dependencies. Its
            status label changes from ready to waiting, and the cascade
            (start_next.py) sets it ready again once every dependency is closed
            as done.
-  refuse   anything else. The issue gets a comment saying why.
+  refuse   anything else, including a dependency closed as not planned. The
+           issue gets a comment saying why.
 
 Usage: python3 scripts/check_pr_order.py ISSUE_NUMBER
 Reads the issue through the `gh` command, using GH_TOKEN and GITHUB_REPOSITORY
-from the environment. Prints a message in Markdown. Exits 0 for go and wait,
-1 for refuse.
+from the environment. Prints a message in Markdown. Exits 0 for go, paused
+and wait, 1 for refuse.
 Standard library only, so it runs before anything is installed.
 """
 
@@ -26,6 +30,7 @@ import subprocess
 import sys
 
 from github_api import STATUS_PREFIX, set_status
+from pause import dropped, open_pauses, paused_message
 
 # Each problem starts with a reason code, in the same style as the codes the
 # rest of the build run uses (scripts/build_result.py).
@@ -46,6 +51,12 @@ def problems(issue: dict, dependencies: list[dict]) -> list[str]:
         )
     if READY_LABEL not in labels:
         found.append(f"`not_ready`: It doesn't have the `{READY_LABEL}` label.")
+    for dependency in dropped(dependencies):
+        found.append(
+            f"`dropped_dependency`: It depends on #{dependency['number']} "
+            f"({dependency['title']}), which was closed as not planned. Remove "
+            "that link, or link this PR Order to the work that replaces it."
+        )
     for dependency in dependencies:
         if dependency["state"] != "closed":
             found.append(
@@ -59,7 +70,17 @@ def problems(issue: dict, dependencies: list[dict]) -> list[str]:
 def waiting_on(issue: dict, dependencies: list[dict]) -> list[dict]:
     """The open dependencies, if they are the only reason the build can't start."""
     open_deps = [b for b in dependencies if b["state"] != "closed"]
-    return [] if problems(issue, []) else open_deps
+    other = [b for b in dependencies if b["state"] == "closed"]
+    return [] if problems(issue, other) else open_deps
+
+
+def paused_check_message(number: int, pauses: list[dict]) -> str:
+    """What the run says when a pause stops a build that could otherwise go."""
+    return (
+        f"The build for #{number} did not start. {paused_message(pauses)} "
+        "This PR Order keeps its status and starts by itself when every pause "
+        "issue is closed."
+    )
 
 
 def names(dependencies: list[dict]) -> str:
@@ -114,7 +135,11 @@ def main(argv: list[str]) -> int:
     dependencies = github(blocked_by)
     found = problems(issue, dependencies)
     waiting = waiting_on(issue, dependencies)
-    if waiting:
+    # Only look for a pause when the PR Order could otherwise go or wait.
+    pauses = open_pauses(repo) if (waiting or not found) else []
+    if pauses:
+        outcome, text = "paused", paused_check_message(number, pauses)
+    elif waiting:
         set_status(repo, number, WAITING_LABEL)
         outcome, text = "wait", waiting_message(number, waiting)
     else:
