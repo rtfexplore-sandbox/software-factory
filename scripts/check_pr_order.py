@@ -1,9 +1,11 @@
 """PR Order check: the first job of build-pr.yml, before any build starts.
 
-A build may start only if the issue is open, is a PR Order, still has the ready
-label, every issue it depends on (GitHub's "blocked by" link) is closed as
-done, and the build is not paused. This is a plain script, not an agent, so
-the decision to start a build is always the same for the same issue.
+A build may start only if the issue is open, is a PR Order opened by someone
+with a triage role or above on the repo (the people who can press the
+go-button), still has the ready label, every issue it depends on (GitHub's
+"blocked by" link) is closed as done, and the build is not paused. This is a
+plain script, not an agent, so the decision to start a build is always the
+same for the same issue.
 
 One of four outcomes, written to GITHUB_OUTPUT as `outcome`:
   go       the build starts.
@@ -30,7 +32,7 @@ import subprocess
 import sys
 
 from github_api import STATUS_PREFIX, set_status
-from pause import dropped, open_pauses, paused_message
+from pause import can_label, dropped, open_pauses, paused_message
 
 # Each problem starts with a reason code, in the same style as the codes the
 # rest of the build run uses (scripts/build_result.py).
@@ -39,12 +41,21 @@ READY_LABEL = STATUS_PREFIX + "ready"
 WAITING_LABEL = STATUS_PREFIX + "waiting"
 
 
-def problems(issue: dict, dependencies: list[dict]) -> list[str]:
+def problems(
+    issue: dict, dependencies: list[dict], opener_trusted: bool = True
+) -> list[str]:
     """Every reason the build can't start. An empty list means it can."""
     found = []
     labels = {label["name"] for label in issue["labels"]}
     if issue["state"] != "open":
         found.append("`issue_closed`: It is closed.")
+    if not opener_trusted:
+        found.append(
+            f"`untrusted_author`: It was opened by @{issue['user']['login']}, who "
+            "has no triage role or above on this repo, so the factory ignores it. "
+            "To build this work, someone with a role opens a new PR Order with "
+            "content they have checked."
+        )
     if TYPE_LABEL not in labels:
         found.append(
             f"`not_pr_order`: It is not a PR Order: it has no `{TYPE_LABEL}` label."
@@ -67,11 +78,13 @@ def problems(issue: dict, dependencies: list[dict]) -> list[str]:
     return found
 
 
-def waiting_on(issue: dict, dependencies: list[dict]) -> list[dict]:
+def waiting_on(
+    issue: dict, dependencies: list[dict], opener_trusted: bool = True
+) -> list[dict]:
     """The open dependencies, if they are the only reason the build can't start."""
     open_deps = [b for b in dependencies if b["state"] != "closed"]
     other = [b for b in dependencies if b["state"] == "closed"]
-    return [] if problems(issue, other) else open_deps
+    return [] if problems(issue, other, opener_trusted) else open_deps
 
 
 def paused_check_message(number: int, pauses: list[dict]) -> str:
@@ -133,8 +146,11 @@ def main(argv: list[str]) -> int:
     # GitHub allows at most 50 "blocked by" links per issue, so one page is enough.
     blocked_by = f"repos/{repo}/issues/{number}/dependencies/blocked_by?per_page=100"
     dependencies = github(blocked_by)
-    found = problems(issue, dependencies)
-    waiting = waiting_on(issue, dependencies)
+    # The issue's author can still edit its text, so who opened it decides
+    # whether it is trusted, not who pressed the go-button.
+    trusted = can_label(repo, issue["user"]["login"])
+    found = problems(issue, dependencies, trusted)
+    waiting = waiting_on(issue, dependencies, trusted)
     # Only look for a pause when the PR Order could otherwise go or wait.
     pauses = open_pauses(repo) if (waiting or not found) else []
     if pauses:

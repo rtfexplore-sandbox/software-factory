@@ -5,7 +5,8 @@
 # gets only the secrets the caller names.
 #
 #   check    as the App, a plain script (scripts/check_pr_order.py) checks the
-#            issue is open, is a PR Order, still has the ready label, and
+#            issue is open, is a PR Order opened by someone with a triage role
+#            or above on the repo, still has the ready label, and
 #            every issue it depends on (GitHub's "blocked by" link) is closed
 #            as done. If its only problem is open dependencies, it moves the
 #            PR Order from ready to waiting and says so on the issue; the
@@ -19,7 +20,8 @@
 #            deleted (scripts/prepare_build.py says why). When the build goes
 #            ahead, it sets the PR Order's status label to building.
 #   agent    the Build PR Agent. Set-up steps use a read-only App token to
-#            check out the project and save the PR Order to a file. Then
+#            check out the project and save the PR Order to a file, keeping
+#            only comments by people with a triage role or above. Then
 #            Claude Code runs the factory's /sf:build-pr skill headless (no
 #            person to answer), with NO GitHub token, and returns a
 #            structured result (agent/result-schema.json). The result, the
