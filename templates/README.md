@@ -19,12 +19,14 @@ Copy the whole folder into the root of the new repository. After that the projec
 | `.claude/settings.json` | Claude Code may not read `.env` files, merge PRs or push to `main`. Under `allow`, list the project's own tool commands the build agent may run, such as `"Bash(uv run *)"` or `"Bash(npm test *)"`; the factory itself allows only `scripts/*`, git and file tools |
 | `CLAUDE.md` | The rules every coding agent follows, and the project's Commands |
 | `.githooks/pre-commit`, `.gitleaks.toml` | Secret scan and `scripts/lint` before each commit |
-| `.devcontainer/` | The Codespace: Claude Code, Gitleaks and the factory's plugin. Change the image for the project's language |
+| `.devcontainer/` | The Codespace: Claude Code, Gitleaks and the factory's plugin at the project's pinned version (`get-factory.sh`). Change the image for the project's language |
 | `scripts/setup`, `scripts/test`, `scripts/lint` | Placeholders the project fills in. The pre-commit hook, the build skill and the PR checks call them, so their names stay the same in every project |
 | `input-docs/` | Blank Input Documents to fill in before the first PR Order |
 | `SECURITY.md` | How to report a security problem privately |
 
 `install/sf-install` copies them in as a setup PR, adding only the files a repository doesn't have yet. See `install/README.md`.
+
+The workflow files here call the factory at `@main`. That is only a placeholder: `sf-install` replaces each one with the full commit id of the release it is run from, with the version name in a comment, so a project never follows `main`. `.devcontainer/get-factory.sh` reads that same commit id, and Dependabot (the `software-factory` group in `dependabot.yml`) opens the PR that moves a project to a newer release.
 
 ## `rulesets/`: settings applied once, by setup
 

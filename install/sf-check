@@ -86,6 +86,37 @@ else
   fi
 fi
 
+# Factory version: every call to the factory pinned to the same full commit id,
+# so a change to the factory reaches this project only through a pull request.
+refs=()
+versions=()
+for file in "$project"/.github/workflows/*.yml; do
+  path=".github/workflows/$(basename "$file")"
+  grep -Fxq -- "$path" <<<"$present" || continue
+  text="$(gh api "repos/$repo/contents/$path?ref=$branch" --jq '.content' 2>/dev/null |
+    base64 --decode 2>/dev/null || true)"
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    ref="${line#*@}"
+    ref="${ref%% *}"
+    refs+=("$ref")
+    case "$line" in *" # "*) versions+=("${line##* # }") ;; esac
+  done < <(grep -Eo 'rtfexplore-sandbox/software-factory/\.github/workflows/[A-Za-z0-9_.-]+@[^[:space:]]+( # [^[:space:]]+)?' <<<"$text" || true)
+done
+if [ ${#refs[@]} -gt 0 ]; then
+  pin_fix="Pin every call to one release's commit id (install/README.md, \"Moving to a new factory version\")"
+  distinct="$(printf '%s\n' "${refs[@]}" | sort -u)"
+  unpinned="$(grep -Ev '^[0-9a-f]{40}$' <<<"$distinct" || true)"
+  if [ -n "$unpinned" ]; then
+    missing "factory version: calls the factory at @$(head -n 1 <<<"$unpinned"), which can change under you" "$pin_fix"
+  elif [ "$(wc -l <<<"$distinct")" -gt 1 ]; then
+    missing "factory version: calls $(wc -l <<<"$distinct") different factory versions" "$pin_fix"
+  else
+    version="${versions[0]:-no version comment}"
+    ok "factory version: $version (${distinct:0:7}), in all ${#refs[@]} calls"
+  fi
+fi
+
 # Labels.
 labels="$(gh api "repos/$repo/labels?per_page=100" --paginate --jq '.[].name')"
 absent=()

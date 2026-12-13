@@ -1,8 +1,13 @@
 """Tests for install/sf-install and install/sf-check, run against a fake gh."""
 
+import base64
+import functools
 import json
 import os
+import re
+import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -22,6 +27,50 @@ LABELS = [
     if line.strip().startswith("- name:")
 ]
 SECRETS = ["SF_APP_CLIENT_ID", "SF_APP_PRIVATE_KEY", "CLAUDE_CODE_OAUTH_TOKEN"]
+FACTORY_REPO = "rtfexplore-sandbox/software-factory"
+VERSION = "v0.1.0"
+WORKFLOWS = sorted(p for p in TEMPLATE_FILES if p.startswith(".github/workflows/"))
+CALL = re.compile(r"(rtfexplore-sandbox/software-factory/\.github/workflows/\S+)@main$")
+
+
+def git(cwd, *args):
+    return subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+@functools.cache
+def factory_clone():
+    """A copy of the factory's install/ and templates/, released as VERSION.
+
+    sf-install reads the factory version from the git copy it runs from, as it
+    does from a real clone of a release. Returns (folder, commit id).
+    """
+    folder = Path(tempfile.mkdtemp()) / "software-factory"
+    folder.mkdir()
+    shutil.copytree(ROOT / "install", folder / "install")
+    shutil.copytree(ROOT / "templates", folder / "templates")
+    git(folder, "init", "--quiet")
+    git(folder, "add", ".")
+    git(folder, "commit", "--quiet", "--message", "release")
+    git(folder, "tag", VERSION)
+    return folder, git(folder, "rev-parse", "HEAD")
+
+
+def pinned(text, commit=None, version=VERSION):
+    """A template file as sf-install writes it: factory calls pinned."""
+    commit = commit or factory_clone()[1]
+    return "\n".join(
+        CALL.sub(rf"\1@{commit} # {version}", line) for line in text.split("\n")
+    )
+
+
+def contents(text):
+    return ok({"content": base64.encodebytes(text.encode()).decode()})
 
 
 def ok(body=None, status=200):
@@ -77,6 +126,9 @@ def fresh_repo(owner_type="User", visibility="public", admin=True):
             f"GET {r}/automated-security-fixes": ok({"enabled": False}),
             f"GET {r}/code-scanning/default-setup": ok({"state": "not-configured"}),
             "GET user/installations": ok({"installations": []}),
+            f"GET repos/{FACTORY_REPO}/commits/{VERSION}": ok(
+                {"sha": factory_clone()[1]}
+            ),
         },
     }
 
@@ -112,6 +164,10 @@ def installed_repo(owner_type="User"):
     routes["GET user/installations/7/repositories?per_page=100"] = ok(
         {"repositories": [{"full_name": REPO}]}
     )
+    for path in WORKFLOWS:
+        routes[f"GET {r}/contents/{path}?ref=main"] = contents(
+            pinned((PROJECT / path).read_text())
+        )
     return state
 
 
@@ -134,9 +190,11 @@ class FakeGh:
             "FAKE_GH_LOG": str(self.log_file),
         }
 
-    def run(self, script, *args):
+    def run(self, script, *args, factory=None):
+        """Runs an install script from a released copy of the factory."""
+        folder = factory or factory_clone()[0]
         return subprocess.run(
-            ["bash", str(script), *args],
+            ["bash", str(folder / "install" / script.name), *args],
             env=self.env,
             capture_output=True,
             text=True,
@@ -512,3 +570,152 @@ def test_missing_things_without_a_setup_pr_are_pointed_at(fake):
     result = gh.run(INSTALL, "--repo", REPO)
     assert result.returncode == 0, result.stderr
     assert "Fix anything marked MISSING" in result.stdout
+
+
+# Pinning the project to one factory version
+
+
+def test_setup_pr_pins_every_factory_call_to_the_release_commit(fake):
+    gh = fake(fresh_repo())
+    result = gh.run(INSTALL, "--repo", REPO)
+    assert result.returncode == 0, result.stderr
+    commit = factory_clone()[1]
+    blobs = [
+        base64.b64decode(c["fields"]["content"]).decode()
+        for c in gh.calls("POST", "/git/blobs")
+    ]
+    calls = [
+        line
+        for b in blobs
+        for line in b.splitlines()
+        if "uses: " + FACTORY_REPO in line
+    ]
+    assert len(calls) == 5
+    for line in calls:
+        assert line.endswith(f"@{commit} # {VERSION}"), line
+    assert not any(
+        "software-factory/.github/workflows/" in line and "@main" in line
+        for b in blobs
+        for line in b.splitlines()
+    )
+    assert VERSION in result.stdout
+
+
+def test_install_stops_when_the_factory_copy_is_not_a_release(fake, tmp_path):
+    folder = tmp_path / "unreleased"
+    shutil.copytree(factory_clone()[0], folder)
+    git(folder, "commit", "--quiet", "--allow-empty", "--message", "later")
+    gh = fake(fresh_repo())
+    result = gh.run(INSTALL, "--repo", REPO, factory=folder)
+    assert result.returncode != 0
+    assert "released version" in result.stderr
+    assert gh.writes() == []
+
+
+def test_install_stops_when_the_factory_copy_has_local_changes(fake, tmp_path):
+    folder = tmp_path / "changed"
+    shutil.copytree(factory_clone()[0], folder)
+    (folder / "templates" / "project" / "CLAUDE.md").write_text("changed\n")
+    gh = fake(fresh_repo())
+    result = gh.run(INSTALL, "--repo", REPO, factory=folder)
+    assert result.returncode != 0
+    assert "local changes" in result.stderr
+    assert gh.writes() == []
+
+
+def test_install_stops_when_github_has_another_commit_for_the_version(fake):
+    state = fresh_repo()
+    state["routes"][f"GET repos/{FACTORY_REPO}/commits/{VERSION}"] = ok(
+        {"sha": "f" * 40}
+    )
+    gh = fake(state)
+    result = gh.run(INSTALL, "--repo", REPO)
+    assert result.returncode != 0
+    assert "not the commit GitHub has" in result.stderr
+    assert gh.writes() == []
+
+
+def test_check_names_the_pinned_factory_version(fake):
+    gh = fake(installed_repo())
+    result = gh.run(CHECK, "--repo", REPO)
+    assert result.returncode == 0, result.stdout
+    commit = factory_clone()[1]
+    assert f"factory version: {VERSION} ({commit[:7]}), in all 5 calls" in result.stdout
+
+
+def test_check_flags_a_factory_call_at_main(fake):
+    state = installed_repo()
+    path = ".github/workflows/sf-pr-checks.yml"
+    state["routes"][f"GET repos/{REPO}/contents/{path}?ref=main"] = contents(
+        (PROJECT / path).read_text()
+    )
+    gh = fake(state)
+    result = gh.run(CHECK, "--repo", REPO)
+    assert result.returncode == 1
+    assert "MISSING  factory version" in result.stdout
+    assert "@main" in result.stdout
+
+
+def test_check_flags_two_different_factory_versions(fake):
+    state = installed_repo()
+    path = ".github/workflows/sf-pause.yml"
+    state["routes"][f"GET repos/{REPO}/contents/{path}?ref=main"] = contents(
+        pinned((PROJECT / path).read_text(), commit="a" * 40, version="v0.0.9")
+    )
+    gh = fake(state)
+    result = gh.run(CHECK, "--repo", REPO)
+    assert result.returncode == 1
+    assert "2 different factory versions" in result.stdout
+
+
+# The Codespace fetches the factory's plugin at the pinned version
+
+GET_FACTORY = PROJECT / ".devcontainer" / "get-factory.sh"
+
+
+def fake_git(tmp_path):
+    """A git on PATH that records its arguments."""
+    bin_dir = tmp_path / "gitbin"
+    bin_dir.mkdir()
+    log = tmp_path / "git.log"
+    (bin_dir / "git").write_text(f'#!/bin/sh\necho "$@" >> {log}\n')
+    (bin_dir / "git").chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+    return env, log
+
+
+def test_codespace_fetches_the_factory_at_the_pinned_commit(tmp_path):
+    project = tmp_path / "project"
+    (project / ".github" / "workflows").mkdir(parents=True)
+    path = ".github/workflows/sf-build-pr.yml"
+    (project / path).write_text(pinned((PROJECT / path).read_text(), commit="c" * 40))
+    env, log = fake_git(tmp_path)
+    result = subprocess.run(
+        ["bash", str(GET_FACTORY), str(tmp_path / "sf")],
+        cwd=project,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    calls = log.read_text()
+    assert f"https://github.com/{FACTORY_REPO}.git " + "c" * 40 in calls
+    assert "checkout --quiet --detach FETCH_HEAD" in calls
+
+
+def test_codespace_refuses_a_factory_that_is_not_pinned(tmp_path):
+    project = tmp_path / "project"
+    (project / ".github" / "workflows").mkdir(parents=True)
+    path = ".github/workflows/sf-build-pr.yml"
+    (project / path).write_text((PROJECT / path).read_text())
+    env, log = fake_git(tmp_path)
+    result = subprocess.run(
+        ["bash", str(GET_FACTORY), str(tmp_path / "sf")],
+        cwd=project,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "commit id" in result.stderr
+    assert not log.exists()
