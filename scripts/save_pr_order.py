@@ -9,8 +9,13 @@ Trust comes from a role on the repo, not from GitHub's author_association: a
 member of the organization with no role on this repo is not trusted, and an
 App sees a person whose organization membership is private as CONTRIBUTOR.
 
+It also counts the comments left out, so a person running the build skill
+in a Codespace sees that a comment was ignored, not missed.
+
 Usage: gh issue view N --json ... | python3 save_pr_order.py > pr-order.json
-Uses GH_TOKEN and GITHUB_REPOSITORY from the environment to look up roles.
+Uses GITHUB_REPOSITORY from the environment, and gh's sign-in (GH_TOKEN in
+build-pr.yml; the Codespace's own sign-in when the build skill calls it) to
+look up roles. A failed lookup stops it rather than let a comment through.
 """
 
 import json
@@ -37,6 +42,9 @@ def filter_pr_order(issue: dict, trusted: set[str]) -> dict:
             for c in issue["comments"]
             if c["author"]["login"] in trusted
         ],
+        "comments_left_out": sum(
+            1 for c in issue["comments"] if c["author"]["login"] not in trusted
+        ),
     }
 
 

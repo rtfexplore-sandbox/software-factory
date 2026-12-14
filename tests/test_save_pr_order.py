@@ -76,3 +76,26 @@ def test_main_asks_github_once_per_commenter(monkeypatch, capsys):
     saved = json.loads(capsys.readouterr().out)
     assert [c["author"] for c in saved["comments"]] == ["dana", "dana"]
     assert sorted(asked) == [("o/r", "dana"), ("o/r", "eve")]
+
+
+def test_counts_the_comments_left_out():
+    # In a Codespace the person sees this count, so they know a comment was
+    # ignored rather than missed.
+    result = filter_pr_order(
+        issue([comment("dana", "NONE"), comment("eve", "NONE"), comment("x", "NONE")]),
+        {"dana"},
+    )
+    assert result["comments_left_out"] == 2
+
+
+def test_the_build_skill_reads_the_pr_order_through_this_filter():
+    # E13: the attended build (a person running /sf:build-pr in a Codespace)
+    # reads the PR Order through the same filter as the unattended build.
+    # The skill finds this script from its own folder, so the path must hold.
+    from pathlib import Path
+
+    skill_dir = Path(__file__).parent.parent / "plugin" / "skills" / "build-pr"
+    script = (skill_dir / "../../../scripts/save_pr_order.py").resolve()
+    assert script == (Path(save_pr_order.__file__)).resolve()
+    skill = (skill_dir / "SKILL.md").read_text()
+    assert "${CLAUDE_SKILL_DIR}/../../../scripts/save_pr_order.py" in skill
