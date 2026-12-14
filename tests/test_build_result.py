@@ -380,3 +380,19 @@ def test_pr_body_puts_the_lock_notice_first():
     notice = lock_notice(["uv.lock"], [])
     body = pr_body(READY["pr_body"], 24, {}, None, notice)
     assert body.startswith(notice + "\n\nCloses #24")
+
+
+def test_a_refusal_that_keeps_pr_open_says_not_started_not_failed():
+    refused = {
+        "reason": "branch_exists",
+        "detail": "PR #30 is still open.",
+        "status": "pr-open",
+    }
+    decision = decide(
+        **facts_of_run(refused=refused, meta=None, result=None, agent_job="skipped")
+    )
+    text = comment(decision, 24, {}, None, None, commits_discarded=False)
+    assert text.startswith(
+        "The build of #24 **was not started** (`branch_exists`): PR #30 is still open."
+    )
+    assert "failed" not in text.splitlines()[0]

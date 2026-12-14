@@ -375,7 +375,14 @@ def comment(
     elif decision.outcome == "nothing_to_do":
         head = f"Nothing to build for #{issue_number}: {decision.detail}"
     else:
-        what = "needs an answer" if decision.outcome == "needs_answer" else "failed"
+        if decision.status:
+            # A refusal that leaves the status as it was (a PR is still open):
+            # nothing went wrong, the build just didn't start.
+            what = "was not started"
+        elif decision.outcome == "needs_answer":
+            what = "needs an answer"
+        else:
+            what = "failed"
         head = (
             f"The build of #{issue_number} **{what}**"
             f" (`{decision.reason}`): {decision.detail}"
