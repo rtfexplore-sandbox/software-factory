@@ -11,6 +11,7 @@ A software factory built on GitHub: AI agents build from issues.
 - `.github/workflows/checks.yml`: this repo's own PR checks (actionlint, tests, lint).
 - `scripts/`: the logic the workflows call. A workflow's `run:` block holds only a few lines that call these; each script has tests in `tests/`.
 - `agent/`: the Build PR Agent's unattended rules and the shape of its result.
+- `formats/`: the factory format, the exact shape of the Planning Documents a project writes. `formats/brd.md` is the reference for the Business Requirements Document (BRD). The scripts that read a BRD and the instructions for the agents that write one follow this page. `formats/brd-example.md` is its complete small example as a file of its own, for tests to read; a test keeps the two the same. This copy is the master: the Claude Doc "SF format reference: the BRD" is changed only together with it.
 - `templates/`: what a new project starts with: files copied in once (`templates/project/`) and the rulesets setup applies (`templates/rulesets/`). See `templates/README.md`.
 - `install/`: how to set up a new repository for the factory (`install/README.md`), the install script `sf-install` and the read-only check `sf-check`. Both need only bash and `gh`; their tests use a stand-in `gh` (`tests/fake_gh.py`).
 - `release/`: how a factory version is released (`release/README.md`) and the ruleset that guards the version tags (`release/sf-protect-tags.json`). Projects call the factory at a release's exact commit, never at `main`.
