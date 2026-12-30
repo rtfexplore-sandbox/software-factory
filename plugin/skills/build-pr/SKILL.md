@@ -46,9 +46,37 @@ Read `CLAUDE.md`, then every Current State document in `input-docs/` (`requireme
 
 ## 3. Check it is ready to build
 
-Before writing anything, check that the PR Order and the Input Documents together answer every question the build needs: what the user does, what they see, the exact messages and exit codes, which files change, which packages are allowed.
+Before writing anything, check that the PR Order and the Input Documents together answer every question the build needs: what the user does, what they see, the exact messages and exit codes, what is stored, which packages are allowed.
 
-If something is missing, unclear or contradictory, **stop and ask**. Don't guess. Say which kind of gap it is, because each has its own fix:
+If they don't, you have met a gap: **stop and ask**. Don't guess, and don't build the rest first. This holds for the whole build, not only for this step: a gap you meet while writing a test or the code stops you there.
+
+### What counts as a gap
+
+A gap is anything you would have to decide that the documents should have decided. The test: **could two competent builders, given this same PR Order and these same documents, produce different results in something a person or another part of the system could notice?** That means what the user sees or does, what is stored, how two parts talk to each other, or which package is used. If yes, it is a gap. If the difference could be noticed only by reading the code, it is not.
+
+**A gap, so stop:**
+
+- The documents say an empty note is refused, but not the message the user sees or the exit code.
+- The documents say a note is saved, but not whether a trailing line break is kept, or what happens when a file of that name already exists.
+- One part writes a date that another part reads, and no document gives its format or time zone.
+- The work needs a package that is not in the Packages table.
+- Two scenarios contradict each other, or the PR Order can be read in two ways that would behave differently.
+
+**Not a gap, so decide and carry on:**
+
+- The names of private functions, variables and test helpers, and how to split a function or a file within the layout in `input-docs/architecture.md`.
+- Which standard library call, data structure or algorithm to use, when the result is the same.
+- The made-up data in a test, and the wording of a comment or a commit message.
+- Text or layout that an approved package produces by itself, such as the help page of a command-line library, when no document asks for anything else.
+- Behaviour that already exists and that this PR Order doesn't mention: leave it as it is.
+
+Before you call something a gap, look for the answer in the PR Order, its comments, every Current State document and the glossary, and then in the `-decisions.md` files. An answer in any of them settles it (where a Decision Record and a Current State document differ, the Current State document wins). And before you call something not a gap because one answer seems obvious, ask whether the other builder would find the same answer obvious. If you can describe a second reasonable result that a person would notice, it is a gap.
+
+A test or check that fails because of a mistake in your own code is not a gap: fix it. Nor is a technical failure of the run, such as a timeout.
+
+### What to do with a gap
+
+Say what is missing, and which kind of gap it is, because each has its own fix:
 
 - **Local to this PR Order** (the answer would not matter to the next PR Order): ask the person. Suggest they add the answer as a comment on the PR Order, so it stays on the record.
 - **An Input Document is wrong, missing something or contradicts itself** (the answer would matter to the next PR Order): say what should change, in which document, and suggest the person opens an "Input Document change" issue and marks this PR Order "blocked by" it. Don't edit the Input Documents yourself unless the PR Order asks for it.
@@ -76,7 +104,7 @@ For each scenario the PR Order covers (its ids point to `input-docs/requirements
 
 Keep to the layout in `input-docs/architecture.md`. If you add a term that the user will see, add it to `input-docs/glossary.md` in the same branch.
 
-If you notice a problem outside this PR Order (a bug, a gap in a document), don't fix it. Note it for the "Anything the reviewer should know" section.
+If you notice a problem that makes no difference to what this PR Order builds (a bug elsewhere, a mistake in a document about something else), don't fix it. Note it for the "Anything the reviewer should know" section.
 
 ## 6. Run every check
 
@@ -94,6 +122,6 @@ Don't push and don't open the pull request. End with a short message to the pers
   - **What this changes**: in plain words, what the change does and why.
   - **How it was tested**: each test added, and what it proves.
   - **How to try this**: steps a person can follow in a Codespace, with the exact commands to type and what they should see.
-  - **Anything the reviewer should know**: assumptions, things left out on purpose, and problems found outside this PR Order (each worded so it can become a Bug Report issue). "None" if there are none.
+  - **Anything the reviewer should know**: choices inside the code worth a look (never an assumption about behaviour, which is a gap: step 3), things left out on purpose, and problems found outside this PR Order (each worded so it can become a Bug Report issue). "None" if there are none.
 
 Then tell the person the branch name and the next step: publish the branch and open the pull request with this title and body.
