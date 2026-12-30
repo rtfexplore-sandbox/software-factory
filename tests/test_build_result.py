@@ -259,6 +259,10 @@ def test_findings_issue_lists_each_finding():
     title, body = findings_issue(24, [FINDING], "https://example.invalid/run/1")
     assert title == "Input Document findings from the build of #24"
     assert "| requirements.md | CAP-2 | Doesn't say" in body
+    # The builder stops on a gap that affects the build, so a finding is never
+    # a choice it made in place of the documents.
+    assert "made a choice" not in body
+    assert "did not depend on" in body
 
 
 def test_comment_for_a_failed_run_gives_reason_and_next_step():

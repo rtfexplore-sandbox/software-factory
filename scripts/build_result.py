@@ -10,8 +10,9 @@ Outcomes, and the fields the agent returns with each:
   needs_answer   reason, detail, findings   (the inputs must change)
   failed         reason, detail     (the run went wrong)
 
-A finding: document, scenario, gap (what the document leaves unsaid),
-choice (what the builder did).
+A finding is about something the build did not depend on; a gap the build does
+depend on is a needs_answer. Its fields: document, scenario, gap (what is wrong
+or unsaid), choice (why the build did not depend on it).
 """
 
 import tomllib
@@ -338,7 +339,10 @@ def pr_body(
 
 
 def findings_table(findings: list) -> str:
-    rows = ["| Document | Scenario | Gap | Choice made |", "| --- | --- | --- | --- |"]
+    rows = [
+        "| Document | Scenario | Gap | Why the build went on |",
+        "| --- | --- | --- | --- |",
+    ]
     for f in findings:
         cells = [
             f[name].replace("|", "\\|").replace("\n", " ") for name in FINDING_FIELDS
@@ -352,9 +356,9 @@ def findings_issue(issue_number: int, findings: list, run_url: str) -> tuple[str
     body = "\n\n".join(
         [
             f"While building PR Order #{issue_number}, the Build PR Agent found"
-            f" {len(findings)} place(s) where the Input Documents left something"
-            " unsaid, and made a choice for each. Decide each one: write it into"
-            " the Input Documents, or leave it.",
+            f" {len(findings)} place(s) where the Input Documents are wrong or"
+            " leave something unsaid, which this build did not depend on. Decide"
+            " each one: write it into the Input Documents, or leave it.",
             findings_table(findings),
             f"[Run log]({run_url})",
         ]
