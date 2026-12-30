@@ -237,7 +237,7 @@ One record for each entry. The index is rebuilt on demand and is never stored in
   kind: objective
   document: brd
   file: planning/brd.md
-  line: 27
+  line: 29
   title: Capture a thought without losing the thread
   risk: normal
   retired: false
