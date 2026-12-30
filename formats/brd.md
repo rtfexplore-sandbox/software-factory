@@ -230,22 +230,27 @@ Added before pass 2, when the PRD exists: a warning for an objective that no cap
 
 ## 8. What the index holds for each BRD entry
 
-One record for each entry. The index is rebuilt on demand and is never stored in the repository.
+One record for each entry. The index is rebuilt on demand and is never stored in the repository. It is written as JSON, so that every other script can read it with no outside package. The index generator alone reads the YAML blocks, and it alone uses a YAML package (PyYAML).
 
-```yaml
-- id: BO-1
-  kind: objective
-  document: brd
-  file: planning/brd.md
-  line: 29
-  title: Capture a thought without losing the thread
-  risk: normal
-  retired: false
-  proof:
-    - number: 1
-      who: Business lead
-      how: Capture ten thoughts from the terminal during a normal working day.
-      pass: All ten are saved, and each took under five seconds.
+```json
+{
+  "id": "BO-1",
+  "kind": "objective",
+  "document": "brd",
+  "file": "planning/brd.md",
+  "line": 29,
+  "title": "Capture a thought without losing the thread",
+  "risk": "normal",
+  "retired": false,
+  "proof": [
+    {
+      "number": 1,
+      "who": "Business lead",
+      "how": "Capture ten thoughts from the terminal during a normal working day.",
+      "pass": "All ten are saved, and each took under five seconds."
+    }
+  ]
+}
 ```
 
 The BRD is the top of the chain, so its entries have no links upward. Links appear in the index when the PRD’s capabilities name the objectives they serve.
